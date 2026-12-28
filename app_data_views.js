@@ -1,0 +1,344 @@
+'use strict';
+
+/* app_data_views.js : 履歴・学習カレンダー・JSONバックアップ・単語帳・CSV */
+
+/* =========================================================
+   14. 履歴画面・学習カレンダー・JSONバックアップ
+   ========================================================= */
+function renderStudyCalendar() {
+  const todayEl = document.getElementById('stat-today-count');
+  const streakEl = document.getElementById('stat-streak-days');
+  const totalEl = document.getElementById('stat-total-answers');
+  const gridEl = document.getElementById('study-calendar-grid');
+  const detailEl = document.getElementById('study-calendar-detail');
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayKey = formatDateKey(today);
+  const todayCnt = Number(dailyLog[todayKey]) || 0;
+
+  let totalCnt = 0;
+  Object.keys(dailyLog).forEach(k => { totalCnt += (Number(dailyLog[k]) || 0); });
+
+  // 連続学習日数計算（今日が0なら昨日から遡る）
+  let streakDays = 0;
+  const cursor = new Date(today);
+  if ((Number(dailyLog[formatDateKey(cursor)]) || 0) === 0) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while ((Number(dailyLog[formatDateKey(cursor)]) || 0) > 0) {
+    streakDays++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  if (todayEl) todayEl.textContent = `${todayCnt}問`;
+  if (streakEl) streakEl.textContent = `${streakDays}日`;
+  if (totalEl) totalEl.textContent = `${totalCnt}問`;
+
+  if (gridEl) {
+    let html = '';
+    for (let i = 27; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const key = formatDateKey(d);
+      const cnt = Number(dailyLog[key]) || 0;
+      const lv = cnt === 0 ? 0 : (cnt < 10 ? 1 : (cnt < 30 ? 2 : 3));
+      const isToday = (i === 0) ? ' is-today' : '';
+      html += `<button type="button" class="cal-cell lv-${lv}${isToday}" data-cal-date="${key}" data-cal-cnt="${cnt}" aria-label="${key} ${cnt}問">${d.getDate()}</button>`;
+    }
+    gridEl.innerHTML = html;
+  }
+  if (detailEl) detailEl.textContent = `${todayKey}：${todayCnt}問`;
+}
+
+function renderHistory() {
+  renderStudyCalendar();
+  const listEl = document.getElementById('history-list');
+  if (!listEl) return;
+  if (historyList.length === 0) {
+    listEl.innerHTML = '<div class="empty-state">まだ学習履歴がありません。</div>';
+    return;
+  }
+  listEl.innerHTML = historyList.map(h => `
+    <div class="history-item">
+      <div>
+        <div style="font-weight:800;font-size:14px;">${escapeHtml(h.label)}</div>
+        <div style="font-size:12px;color:var(--text-sub);margin-top:2px;">${escapeHtml(h.date)} ・ ${formatDuration(h.durationSec || 0)}</div>
+      </div>
+      <div>
+        <div class="history-rate">${h.rate}%</div>
+        <div style="font-size:11px;color:var(--text-sub);text-align:right;font-weight:600;">${h.correct} / ${h.total}問</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function exportJsonBackup() {
+  const payload = {
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    settings,
+    stats,
+    reviewIds,
+    bookmarkedIds,
+    masteredIds,
+    notes,
+    historyList,
+    dailyLog,
+    customWords,
+    deletedIds
+  };
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `toeic_backup_${ymd}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('JSONバックアップを書き出しました');
+}
+
+/* =========================================================
+   15. 単語帳画面 & CSV入出力 & デバッグ表示
+   ========================================================= */
+function renderVocabLevelOptions() {
+  const sel = document.getElementById('vocab-filter-level');
+  if (!sel) return;
+  const maxId = getMaxWordId();
+  const numLevels = Math.max(1, Math.ceil(maxId / 100));
+  let html = '<option value="all">レベル：すべて</option>';
+  for (let i = 0; i < numLevels; i++) {
+    html += `<option value="${i}">${i * 100 + 1}〜${(i + 1) * 100}</option>`;
+  }
+  sel.innerHTML = html;
+  sel.value = vocabState.level;
+}
+
+function renderVocabDebug() {
+  const body = document.getElementById('vocab-debug-body');
+  if (!body) return;
+  const chunkDetail = chunkCounts.length > 0
+    ? chunkCounts.map((c, i) => `#${i + 1}:${c}語`).join(' / ')
+    : 'ファイル未検出';
+  body.innerHTML = `
+    <div>内蔵データ：<strong>${builtInWords.length}語</strong>（${chunkCounts.length}ファイル読込：${escapeHtml(chunkDetail)}）</div>
+    <div>カスタム・編集：<strong>${customWords.length}語</strong> ／ 削除済：<strong>${deletedIds.length}語</strong> ／ 有効合計：<strong>${words.length}語</strong></div>
+  `;
+}
+
+function renderVocab() {
+  renderVocabLevelOptions();
+  renderVocabDebug();
+  const q = vocabState.search.trim().toLowerCase();
+  const revSet = new Set(reviewIds);
+  const bmSet = new Set(bookmarkedIds);
+  const masSet = new Set(masteredIds);
+
+  let filtered = words.filter(w => {
+    if (q) {
+      const matchId = String(w.id).includes(q);
+      const matchWord = w.word.toLowerCase().includes(q);
+      const matchMean = w.meaning.toLowerCase().includes(q);
+      const matchNote = String(notes[w.id] || '').toLowerCase().includes(q);
+      if (!matchId && !matchWord && !matchMean && !matchNote) return false;
+    }
+    if (vocabState.level !== 'all') {
+      const idx = Number(vocabState.level);
+      if (w.id < idx * 100 + 1 || w.id > (idx + 1) * 100) return false;
+    }
+    if (vocabState.pos !== 'all' && normalizePos(w.pos) !== vocabState.pos) return false;
+
+    if (vocabState.flag === 'weak') {
+      const s = getWordStat(w.id);
+      const isLow = s.attempts > 0 && (s.correct / s.attempts) < 0.5;
+      if (!revSet.has(w.id) && !isLow) return false;
+    } else if (vocabState.flag === 'bookmark') {
+      if (!bmSet.has(w.id)) return false;
+    } else if (vocabState.flag === 'mastered') {
+      if (!masSet.has(w.id)) return false;
+    } else if (vocabState.flag === 'unmastered') {
+      if (masSet.has(w.id)) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    const sa = getWordStat(a.id);
+    const sb = getWordStat(b.id);
+    if (vocabState.sort === 'id-desc') return b.id - a.id;
+    if (vocabState.sort === 'rate-asc') {
+      const ra = sa.attempts ? sa.correct / sa.attempts : 2;
+      const rb = sb.attempts ? sb.correct / sb.attempts : 2;
+      return ra - rb || a.id - b.id;
+    }
+    if (vocabState.sort === 'unseen') {
+      return (sa.attempts === 0 ? 0 : 1) - (sb.attempts === 0 ? 0 : 1) || a.id - b.id;
+    }
+    if (vocabState.sort === 'oldest') {
+      return (sa.lastAnsweredAt || 0) - (sb.lastAnsweredAt || 0) || a.id - b.id;
+    }
+    return a.id - b.id;
+  });
+
+  const countLbl = document.getElementById('vocab-count-label');
+  if (countLbl) countLbl.textContent = `${filtered.length}語（全${words.length}語中）`;
+
+  const listEl = document.getElementById('vocab-list');
+  const moreBtn = document.getElementById('btn-vocab-more');
+  if (!listEl) return;
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="empty-state">条件に一致する単語がありません。</div>';
+    if (moreBtn) moreBtn.classList.add('hidden');
+    return;
+  }
+
+  const slice = filtered.slice(0, vocabState.limit);
+  listEl.innerHTML = slice.map(w => {
+    const s = getWordStat(w.id);
+    const rate = s.attempts ? Math.round((s.correct / s.attempts) * 100) : 0;
+    const statHtml = s.attempts === 0
+      ? '<span class="mini-stat-text">未出題</span>'
+      : `<div class="mini-bar-wrap">
+          <div class="mini-bar"><div class="mini-bar-fill" style="width:${rate}%"></div></div>
+          <span class="mini-stat-text">正解 ${s.correct}/${s.attempts}回（${rate}%）</span>
+        </div>`;
+    const isBm = bmSet.has(w.id);
+    const isMas = masSet.has(w.id);
+    const noteTxt = notes[w.id] || '';
+    const syns = getSynonymsForWord(w);
+    const synBtn = syns.length > 0 ? `<button type="button" class="btn-sm" data-toggle-syn="${w.id}">類似語(${syns.length})</button>` : '';
+
+    return `<div class="vocab-card">
+      <div class="vocab-head">
+        <div>
+          <span class="vocab-id">No.${w.id}</span>
+          <span class="vocab-word">${escapeHtml(w.word)}</span>
+          <span class="cr-pos">${escapeHtml(w.pos)}</span>
+        </div>
+        <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(w.word)}" aria-label="発音" style="width:32px;height:32px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+        </button>
+      </div>
+      <div class="vocab-meaning">${escapeHtml(w.meaning)}</div>
+      ${noteTxt ? `<div class="vocab-note-pill">✎ ${escapeHtml(noteTxt)}</div>` : ''}
+      ${w.example ? `<div class="vocab-ex"><div>${escapeHtml(w.example)}</div><div>${escapeHtml(w.exampleJa)}</div></div>` : ''}
+      <div class="vocab-foot">
+        <div>${statHtml}</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <button type="button" class="btn-sm${isBm ? ' active-flag' : ''}" data-vocab-bm="${w.id}">${isBm ? '★' : '☆'}</button>
+          <button type="button" class="btn-sm${isMas ? ' active-flag' : ''}" data-vocab-mas="${w.id}">${isMas ? '✓済' : '覚えた'}</button>
+          <button type="button" class="btn-sm" data-vocab-note="${w.id}">メモ</button>
+          ${synBtn}
+          <button type="button" class="btn-sm" data-edit-word="${w.id}">編集</button>
+          <button type="button" class="btn-sm" data-delete-word="${w.id}">削除</button>
+        </div>
+      </div>
+      <div class="syn-list hidden" id="vocab-syn-${w.id}" style="margin-top:8px;"></div>
+    </div>`;
+  }).join('');
+
+  if (moreBtn) {
+    const remain = filtered.length - slice.length;
+    moreBtn.classList.toggle('hidden', remain <= 0);
+    moreBtn.textContent = `さらに表示（残り${remain}件）`;
+  }
+}
+
+// RFC4180準拠 CSVパーサ
+function parseCsvText(text) {
+  const rows = [];
+  let row = [];
+  let cur = '';
+  let inQuotes = false;
+  const clean = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    const next = clean[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') { cur += '"'; i++; }
+      else if (ch === '"') { inQuotes = false; }
+      else { cur += ch; }
+    } else {
+      if (ch === '"') { inQuotes = true; }
+      else if (ch === ',') { row.push(cur); cur = ''; }
+      else if (ch === '\r' && next === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; i++; }
+      else if (ch === '\n' || ch === '\r') { row.push(cur); rows.push(row); row = []; cur = ''; }
+      else { cur += ch; }
+    }
+  }
+  if (cur.length > 0 || row.length > 0) { row.push(cur); rows.push(row); }
+  return rows;
+}
+
+function csvEscape(val) {
+  const s = String(val == null ? '' : val);
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+function exportCsv() {
+  const header = 'level,word,meaning,pos,example,exampleJa';
+  const lines = words.map(w => [w.id, w.word, w.meaning, w.pos, w.example, w.exampleJa].map(csvEscape).join(','));
+  const csv = '\uFEFF' + [header].concat(lines).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `toeic_words_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('CSVをエクスポートしました');
+}
+
+function importCsv(text) {
+  const rows = parseCsvText(text);
+  if (rows.length === 0) { showToast('CSVデータが空です'); return; }
+  let added = 0, updated = 0;
+  let nextId = getMaxWordId() + 1;
+  const customMap = new Map(customWords.map(w => [w.id, w]));
+  const allIds = new Set(words.map(w => w.id));
+
+  rows.forEach((cols, idx) => {
+    if (cols.length < 3) return;
+    const c0 = (cols[0] || '').trim();
+    const c1 = (cols[1] || '').trim();
+    const c2 = (cols[2] || '').trim();
+    if (idx === 0 && (c0.toLowerCase() === 'level' || c0.toLowerCase() === 'id') && c1.toLowerCase() === 'word') return;
+    if (!c1 || !c2) return;
+
+    const parsedId = Number(c0);
+    const id = (c0 !== '' && !isNaN(parsedId) && parsedId > 0) ? Math.floor(parsedId) : nextId++;
+    if (id >= nextId) nextId = id + 1;
+
+    const obj = {
+      id,
+      word: c1,
+      meaning: c2,
+      pos: (cols[3] || '').trim(),
+      example: (cols[4] || '').trim(),
+      exampleJa: (cols[5] || '').trim(),
+      isCustom: true
+    };
+    if (allIds.has(id)) updated++;
+    else added++;
+    allIds.add(id);
+    customMap.set(id, obj);
+    deletedIds = deletedIds.filter(d => d !== id);
+  });
+
+  customWords = Array.from(customMap.values());
+  storageSet(KEYS.CUSTOM_WORDS, customWords);
+  storageSet(KEYS.DELETED_IDS, deletedIds);
+  rebuildWordsList();
+  renderHome();
+  renderVocab();
+  closeModal('modal-csv-import');
+  showToast(`追加 ${added}語 / 更新 ${updated}語`);
+}

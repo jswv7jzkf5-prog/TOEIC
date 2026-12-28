@@ -1,0 +1,682 @@
+'use strict';
+
+/* app_events.js : イベント登録・アプリ起動 */
+
+/* =========================================================
+   16. イベント登録（nullチェック徹底）
+   ========================================================= */
+function bindEvents() {
+  const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+
+  // テーマ切替
+  on('btn-theme-toggle', 'click', () => {
+    settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
+    storageSet(KEYS.SETTINGS, settings);
+    applyTheme();
+  });
+
+  // 途中再開・破棄
+  on('btn-resume-session', 'click', resumeQuizSession);
+  on('btn-discard-session', 'click', () => {
+    clearQuizSession();
+    renderHome();
+    showToast('前回の途中データを破棄しました');
+  });
+
+  // ボトムナビ
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      if (tab === 'home') { renderHome(); showView('view-home'); }
+      if (tab === 'history') { renderHistory(); showView('view-history'); }
+      if (tab === 'vocab') { renderVocab(); showView('view-vocab'); }
+    });
+  });
+
+  // ホーム：モード切替
+  on('tab-mode-level', 'click', () => { settings.mode = 'level'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+  on('tab-mode-range', 'click', () => { settings.mode = 'range'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+
+  on('level-grid', 'click', (e) => {
+    const btn = e.target.closest('.level-btn');
+    if (!btn) return;
+    settings.levelKey = btn.dataset.level;
+    storageSet(KEYS.SETTINGS, settings);
+    renderHome();
+  });
+
+  on('btn-level-all', 'click', () => { settings.levelKey = 'all'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+  on('btn-level-due', 'click', () => { settings.levelKey = 'due'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+  on('btn-level-review', 'click', () => { settings.levelKey = 'review'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+  on('btn-level-bookmark', 'click', () => { settings.levelKey = 'bookmark'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+
+  on('input-range-start', 'input', (e) => { settings.rangeStart = e.target.value; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+  on('input-range-end', 'input', (e) => { settings.rangeEnd = e.target.value; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+
+  const bindChipRow = (rowId, attr, key, isNum, extraFn) => {
+    on(rowId, 'click', (e) => {
+      const c = e.target.closest('.chip');
+      if (!c) return;
+      settings[key] = isNum ? Number(c.dataset[attr]) : c.dataset[attr];
+      storageSet(KEYS.SETTINGS, settings);
+      if (extraFn) extraFn();
+      else renderHome();
+    });
+  };
+  bindChipRow('pos-filter-row', 'pos', 'posFilter', false);
+  bindChipRow('quiz-type-row', 'type', 'quizType', false);
+  bindChipRow('question-count-row', 'count', 'questionCount', false);
+  bindChipRow('sort-order-row', 'order', 'sortOrder', false);
+  bindChipRow('speech-rate-row', 'rate', 'speechRate', true);
+  bindChipRow('smart-delay-row', 'delay', 'smartDelay', true);
+  bindChipRow('audio-gap-row', 'gap', 'audioGap', true, syncAudioSettingsUI);
+
+  const bindToggle = (id, key, extraFn) => {
+    on(id, 'change', (e) => {
+      settings[key] = e.target.checked;
+      storageSet(KEYS.SETTINGS, settings);
+      if (extraFn) extraFn();
+    });
+  };
+  bindToggle('toggle-home-exclude-mastered', 'excludeMastered', renderHome);
+  bindToggle('toggle-home-autospeak', 'autoSpeak');
+  bindToggle('toggle-home-sound', 'soundOn', syncQuizTopToggles);
+  bindToggle('toggle-home-smart', 'smartMode', syncQuizTopToggles);
+  bindToggle('toggle-home-memory', 'memoryMode', syncQuizTopToggles);
+  bindToggle('toggle-home-choice-id', 'showChoiceId');
+  bindToggle('toggle-home-contrast', 'highContrast', applyTheme);
+
+  // 起動ボタン
+  on('btn-start-quiz', 'click', () => startQuiz());
+  on('btn-start-flashcard', 'click', () => startFlashcard());
+  on('btn-start-audio', 'click', () => startAudioView());
+
+  // クイズ画面：戻る
+  on('btn-quiz-back', 'click', () => {
+    clearTimeout(smartTimer);
+    smartTimer = null;
+    persistQuizSession();
+    quiz = null;
+    renderHome();
+    showView('view-home');
+  });
+
+  const toggleSoundHandler = () => {
+    settings.soundOn = !settings.soundOn;
+    storageSet(KEYS.SETTINGS, settings);
+    syncQuizTopToggles();
+    showToast(settings.soundOn ? '効果音：ON' : '効果音：OFF');
+  };
+  on('btn-quiz-sound', 'click', toggleSoundHandler);
+  on('btn-fc-sound', 'click', toggleSoundHandler);
+
+  on('btn-quiz-smart', 'click', () => {
+    settings.smartMode = !settings.smartMode;
+    storageSet(KEYS.SETTINGS, settings);
+    syncQuizTopToggles();
+    showToast(settings.smartMode ? 'スマートモード：ON' : 'スマートモード：OFF');
+    if (!settings.smartMode && smartTimer && quiz && quiz.answered) {
+      clearTimeout(smartTimer);
+      smartTimer = null;
+      showFeedback(quiz.questions[quiz.index], quiz.lastStatus);
+    }
+  });
+
+  on('btn-quiz-memory', 'click', () => {
+    settings.memoryMode = !settings.memoryMode;
+    storageSet(KEYS.SETTINGS, settings);
+    syncQuizTopToggles();
+    if (quiz && !quiz.answered) {
+      quiz.memoryHidden = !!settings.memoryMode;
+      updateMemoryUI();
+    }
+    showToast(settings.memoryMode ? '暗記モード：ON' : '暗記モード：OFF');
+  });
+
+  on('btn-memory-bar', 'click', () => {
+    if (!quiz || quiz.answered) return;
+    quiz.memoryHidden = !quiz.memoryHidden;
+    updateMemoryUI();
+  });
+  on('memory-mask-banner', 'click', () => {
+    if (!quiz || quiz.answered) return;
+    quiz.memoryHidden = false;
+    updateMemoryUI();
+  });
+
+  on('btn-quiz-speak', 'click', () => { if (quiz) speakEnglish(quiz.questions[quiz.index].word, true); });
+  on('btn-feedback-speak-ex', 'click', () => { if (quiz) speakEnglish(quiz.questions[quiz.index].example, true); });
+
+  on('choices-list', 'click', (e) => {
+    const btn = e.target.closest('.choice-btn');
+    if (!btn || btn.disabled) return;
+    handleAnswer(Number(btn.dataset.choiceId), false);
+  });
+
+  on('btn-quiz-pass', 'click', () => handleAnswer(null, true));
+  on('btn-quiz-undo', 'click', undoLastAnswer);
+  on('btn-quiz-pos-hint', 'click', () => {
+    if (!quiz) return;
+    const w = quiz.questions[quiz.index];
+    const btn = document.getElementById('btn-quiz-pos-hint');
+    if (!btn) return;
+    quiz.posHintRevealed = true;
+    btn.classList.add('revealed');
+    btn.textContent = w.pos ? `品詞：${w.pos}` : '品詞：なし';
+  });
+
+  // 解説画面クイック操作
+  on('btn-fb-fuzzy', 'click', () => {
+    if (!quiz) return;
+    const id = quiz.questions[quiz.index].id;
+    const added = toggleIdInArray(reviewIds, id, KEYS.REVIEW);
+    syncFeedbackQuickButtons(id);
+    showToast(added ? '復習リストに追加しました' : '復習リストから解除しました');
+  });
+  on('btn-fb-bookmark', 'click', () => {
+    if (!quiz) return;
+    const id = quiz.questions[quiz.index].id;
+    const added = toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
+    syncFeedbackQuickButtons(id);
+    showToast(added ? '★ブックマークに登録しました' : 'ブックマークを解除しました');
+  });
+  on('btn-fb-mastered', 'click', () => {
+    if (!quiz) return;
+    const id = quiz.questions[quiz.index].id;
+    const added = toggleIdInArray(masteredIds, id, KEYS.MASTERED);
+    syncFeedbackQuickButtons(id);
+    showToast(added ? '覚えた（除外）に登録しました' : '覚えた除外を解除しました');
+  });
+  on('btn-fb-note-toggle', 'click', () => {
+    const box = document.getElementById('fb-note-box');
+    if (box) box.classList.toggle('hidden');
+  });
+  on('btn-fb-note-save', 'click', () => {
+    if (!quiz) return;
+    const id = quiz.questions[quiz.index].id;
+    const inp = document.getElementById('fb-note-input');
+    saveWordNote(id, inp ? inp.value : '');
+    syncFeedbackQuickButtons(id);
+    const box = document.getElementById('fb-note-box');
+    if (box) box.classList.add('hidden');
+    showToast('マイメモを保存しました');
+  });
+
+  on('btn-feedback-syn-more', 'click', () => {
+    if (!quiz) return;
+    quiz.synExpanded = !quiz.synExpanded;
+    renderFeedbackSynonyms(quiz.questions[quiz.index]);
+  });
+  on('btn-quiz-next', 'click', goNextQuestion);
+
+  // フラッシュカードイベント
+  on('btn-fc-back', 'click', () => { fc = null; renderHome(); showView('view-home'); });
+  on('fc-card', 'click', (e) => {
+    if (e.target.closest('button')) return;
+    revealFlashcard();
+  });
+  on('btn-fc-speak', 'click', (e) => {
+    e.stopPropagation();
+    if (fc) speakEnglish(fc.cards[fc.index].word, true);
+  });
+  on('btn-fc-speak-ex', 'click', (e) => {
+    e.stopPropagation();
+    if (fc) speakEnglish(fc.cards[fc.index].example, true);
+  });
+  on('btn-fc-ng', 'click', () => handleFlashcardAnswer(false));
+  on('btn-fc-ok', 'click', () => handleFlashcardAnswer(true));
+  on('btn-fc-bookmark', 'click', () => {
+    if (!fc) return;
+    const id = fc.cards[fc.index].id;
+    toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
+    syncFlashcardFlags(id);
+  });
+  on('btn-fc-mastered', 'click', () => {
+    if (!fc) return;
+    const id = fc.cards[fc.index].id;
+    toggleIdInArray(masteredIds, id, KEYS.MASTERED);
+    syncFlashcardFlags(id);
+  });
+  on('btn-fc-retry-ng', 'click', () => {
+    if (fc && fc.ngCards.length > 0) startFlashcard(fc.ngCards.slice());
+  });
+  on('btn-fc-home', 'click', () => { fc = null; renderHome(); showView('view-home'); });
+
+  // 聞き流しモードイベント
+  on('btn-audio-back', 'click', () => {
+    stopAudioPlayer();
+    renderHome();
+    showView('view-home');
+  });
+  on('btn-audio-play', 'click', () => {
+    if (!audioPlayer.list.length) return;
+    if (audioPlayer.playing) {
+      stopAudioPlayer();
+    } else {
+      audioPlayer.playing = true;
+      const playBtn = document.getElementById('btn-audio-play');
+      if (playBtn) playBtn.textContent = '⏸ 一時停止';
+      playCurrentAudioItem();
+    }
+  });
+  on('btn-audio-prev', 'click', () => {
+    if (!audioPlayer.list.length) return;
+    const wasPlaying = audioPlayer.playing;
+    stopAudioPlayer();
+    audioPlayer.index = (audioPlayer.index - 1 + audioPlayer.list.length) % audioPlayer.list.length;
+    renderAudioCard();
+    if (wasPlaying) {
+      audioPlayer.playing = true;
+      const playBtn = document.getElementById('btn-audio-play');
+      if (playBtn) playBtn.textContent = '⏸ 一時停止';
+      playCurrentAudioItem();
+    }
+  });
+  on('btn-audio-next', 'click', () => {
+    if (!audioPlayer.list.length) return;
+    const wasPlaying = audioPlayer.playing;
+    stopAudioPlayer();
+    audioPlayer.index = (audioPlayer.index + 1) % audioPlayer.list.length;
+    renderAudioCard();
+    if (wasPlaying) {
+      audioPlayer.playing = true;
+      const playBtn = document.getElementById('btn-audio-play');
+      if (playBtn) playBtn.textContent = '⏸ 一時停止';
+      playCurrentAudioItem();
+    }
+  });
+  bindToggle('toggle-audio-ja', 'audioJa');
+  bindToggle('toggle-audio-ex', 'audioEx');
+  bindToggle('toggle-audio-loop', 'audioLoop');
+  bindToggle('toggle-audio-shuffle', 'audioShuffle', () => {
+    if (!audioPlayer.list.length) return;
+    if (settings.audioShuffle) {
+      for (let i = audioPlayer.list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [audioPlayer.list[i], audioPlayer.list[j]] = [audioPlayer.list[j], audioPlayer.list[i]];
+      }
+      audioPlayer.index = 0;
+      renderAudioCard();
+    }
+  });
+  on('btn-audio-bm', 'click', () => {
+    if (!audioPlayer.list.length) return;
+    const id = audioPlayer.list[audioPlayer.index].id;
+    toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
+    syncAudioFlags(id);
+  });
+  on('btn-audio-rev', 'click', () => {
+    if (!audioPlayer.list.length) return;
+    const id = audioPlayer.list[audioPlayer.index].id;
+    toggleIdInArray(reviewIds, id, KEYS.REVIEW);
+    syncAudioFlags(id);
+  });
+  on('btn-audio-mas', 'click', () => {
+    if (!audioPlayer.list.length) return;
+    const id = audioPlayer.list[audioPlayer.index].id;
+    toggleIdInArray(masteredIds, id, KEYS.MASTERED);
+    syncAudioFlags(id);
+  });
+
+  // グローバル発音委譲
+  document.addEventListener('click', (e) => {
+    const sp = e.target.closest('[data-speak-btn]');
+    if (sp) {
+      e.stopPropagation();
+      speakEnglish(sp.dataset.speakBtn, true);
+      return;
+    }
+    const rowSp = e.target.closest('.choice-review-item[data-speak]');
+    if (rowSp) speakEnglish(rowSp.dataset.speak, false);
+  });
+
+  // キーボード操作（クイズ & フラッシュカード）
+  document.addEventListener('keydown', (e) => {
+    if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+
+    const quizView = document.getElementById('view-quiz');
+    if (quiz && quizView && quizView.classList.contains('active')) {
+      if (['1', '2', '3', '4'].includes(e.key)) {
+        if (quiz.answered || (settings.memoryMode && quiz.memoryHidden)) return;
+        const idx = Number(e.key) - 1;
+        if (quiz.currentChoices[idx]) handleAnswer(quiz.currentChoices[idx].id, false);
+      } else if ((e.key === 'Enter' || e.key === ' ') && quiz.answered && !settings.smartMode) {
+        e.preventDefault();
+        goNextQuestion();
+      }
+      return;
+    }
+
+    const fcView = document.getElementById('view-flashcard');
+    const fcPlay = document.getElementById('fc-play-area');
+    if (fc && fcView && fcView.classList.contains('active') && fcPlay && !fcPlay.classList.contains('hidden')) {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        revealFlashcard();
+      } else if (e.key === '1' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleFlashcardAnswer(false);
+      } else if (e.key === '2' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleFlashcardAnswer(true);
+      }
+    }
+  });
+
+  // 結果画面
+  on('btn-result-review-wrong', 'click', () => {
+    if (!quiz) return;
+    const wrongWords = quiz.results.filter(r => r.status !== 'correct').map(r => r.word);
+    if (wrongWords.length > 0) startQuiz(wrongWords, '間違い復習', true);
+  });
+  on('btn-result-retry', 'click', () => startQuiz());
+  on('btn-result-home', 'click', () => { renderHome(); showView('view-home'); });
+
+  on('result-items-list', 'click', (e) => {
+    const btn = e.target.closest('[data-res-flag]');
+    if (!btn) return;
+    const id = Number(btn.dataset.id);
+    const type = btn.dataset.resFlag;
+    if (type === 'review') toggleIdInArray(reviewIds, id, KEYS.REVIEW);
+    if (type === 'bookmark') toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
+    if (type === 'mastered') toggleIdInArray(masteredIds, id, KEYS.MASTERED);
+    renderResultItems();
+  });
+
+  // カレンダーマスタップ
+  on('study-calendar-grid', 'click', (e) => {
+    const cell = e.target.closest('.cal-cell');
+    if (!cell) return;
+    const detail = document.getElementById('study-calendar-detail');
+    if (detail) detail.textContent = `${cell.dataset.calDate}：${cell.dataset.calCnt}問`;
+  });
+
+  // 履歴リセット
+  on('btn-history-reset-open', 'click', () => openModal('modal-reset-history'));
+  on('btn-reset-history-only', 'click', () => {
+    historyList = [];
+    storageSet(KEYS.HISTORY, historyList);
+    closeModal('modal-reset-history');
+    renderHistory();
+    showToast('スコア履歴をリセットしました');
+  });
+  on('btn-reset-history-and-stats', 'click', () => {
+    historyList = [];
+    stats = {};
+    storageSet(KEYS.HISTORY, historyList);
+    storageSet(KEYS.STATS, stats);
+    closeModal('modal-reset-history');
+    renderHistory();
+    showToast('履歴と単語成績をリセットしました');
+  });
+
+  // JSONバックアップ書き出し・復元
+  on('btn-backup-export', 'click', exportJsonBackup);
+  on('btn-backup-import-open', 'click', () => {
+    pendingBackupData = null;
+    const f = document.getElementById('backup-file-input');
+    const pv = document.getElementById('backup-preview-box');
+    const btn = document.getElementById('btn-confirm-backup-restore');
+    if (f) f.value = '';
+    if (pv) pv.classList.add('hidden');
+    if (btn) btn.disabled = true;
+    openModal('modal-backup-import');
+  });
+  on('backup-file-input', 'change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (!parsed || typeof parsed !== 'object' || typeof parsed.schemaVersion !== 'number') {
+          throw new Error('invalid');
+        }
+        pendingBackupData = parsed;
+        const pv = document.getElementById('backup-preview-box');
+        const btn = document.getElementById('btn-confirm-backup-restore');
+        const hCnt = Array.isArray(parsed.historyList) ? parsed.historyList.length : 0;
+        const sCnt = parsed.stats && typeof parsed.stats === 'object' ? Object.keys(parsed.stats).length : 0;
+        const cCnt = Array.isArray(parsed.customWords) ? parsed.customWords.length : 0;
+        const nCnt = parsed.notes && typeof parsed.notes === 'object' ? Object.keys(parsed.notes).length : 0;
+        const dCnt = parsed.dailyLog && typeof parsed.dailyLog === 'object' ? Object.keys(parsed.dailyLog).length : 0;
+        if (pv) {
+          pv.textContent = `復元対象：履歴 ${hCnt}件 / 成績 ${sCnt}語 / メモ ${nCnt}件 / 日別 ${dCnt}日 / カスタム ${cCnt}語`;
+          pv.classList.remove('hidden');
+        }
+        if (btn) btn.disabled = false;
+      } catch (err) {
+        pendingBackupData = null;
+        const btn = document.getElementById('btn-confirm-backup-restore');
+        if (btn) btn.disabled = true;
+        showToast('不正なバックアップファイルです');
+      }
+    };
+    reader.readAsText(file, 'UTF-8');
+  });
+  on('btn-confirm-backup-restore', 'click', () => {
+    if (!pendingBackupData) return;
+    const d = pendingBackupData;
+    if (d.settings && typeof d.settings === 'object') {
+      settings = Object.assign({}, DEFAULT_SETTINGS, d.settings);
+      storageSet(KEYS.SETTINGS, settings);
+    }
+    stats = (d.stats && typeof d.stats === 'object') ? d.stats : {};
+    reviewIds = Array.isArray(d.reviewIds) ? d.reviewIds.map(Number).filter(n => !isNaN(n)) : [];
+    bookmarkedIds = Array.isArray(d.bookmarkedIds) ? d.bookmarkedIds.map(Number).filter(n => !isNaN(n)) : [];
+    masteredIds = Array.isArray(d.masteredIds) ? d.masteredIds.map(Number).filter(n => !isNaN(n)) : [];
+    notes = (d.notes && typeof d.notes === 'object') ? d.notes : {};
+    historyList = Array.isArray(d.historyList) ? d.historyList : [];
+    dailyLog = (d.dailyLog && typeof d.dailyLog === 'object') ? d.dailyLog : {};
+    customWords = Array.isArray(d.customWords) ? d.customWords : [];
+    deletedIds = Array.isArray(d.deletedIds) ? d.deletedIds.map(Number).filter(n => !isNaN(n)) : [];
+
+    storageSet(KEYS.STATS, stats);
+    storageSet(KEYS.REVIEW, reviewIds);
+    storageSet(KEYS.BOOKMARKS, bookmarkedIds);
+    storageSet(KEYS.MASTERED, masteredIds);
+    storageSet(KEYS.NOTES, notes);
+    storageSet(KEYS.HISTORY, historyList);
+    storageSet(KEYS.DAILY_LOG, dailyLog);
+    storageSet(KEYS.CUSTOM_WORDS, customWords);
+    storageSet(KEYS.DELETED_IDS, deletedIds);
+    clearQuizSession();
+
+    rebuildWordsList();
+    applyTheme();
+    renderHome();
+    renderHistory();
+    closeModal('modal-backup-import');
+    showToast('バックアップを復元しました');
+  });
+
+  // 単語帳フィルタ
+  on('vocab-search', 'input', (e) => { vocabState.search = e.target.value; vocabState.limit = 50; renderVocab(); });
+  on('vocab-filter-level', 'change', (e) => { vocabState.level = e.target.value; vocabState.limit = 50; renderVocab(); });
+  on('vocab-filter-pos', 'change', (e) => { vocabState.pos = e.target.value; vocabState.limit = 50; renderVocab(); });
+  on('vocab-filter-flag', 'change', (e) => { vocabState.flag = e.target.value; vocabState.limit = 50; renderVocab(); });
+  on('vocab-sort', 'change', (e) => { vocabState.sort = e.target.value; vocabState.limit = 50; renderVocab(); });
+  on('btn-vocab-more', 'click', () => { vocabState.limit += 50; renderVocab(); });
+
+  on('vocab-list', 'click', (e) => {
+    const bmBtn = e.target.closest('[data-vocab-bm]');
+    if (bmBtn) { toggleIdInArray(bookmarkedIds, Number(bmBtn.dataset.vocabBm), KEYS.BOOKMARKS); renderVocab(); return; }
+
+    const masBtn = e.target.closest('[data-vocab-mas]');
+    if (masBtn) { toggleIdInArray(masteredIds, Number(masBtn.dataset.vocabMas), KEYS.MASTERED); renderVocab(); return; }
+
+    const noteBtn = e.target.closest('[data-vocab-note]');
+    if (noteBtn) {
+      const id = Number(noteBtn.dataset.vocabNote);
+      const w = words.find(x => x.id === id);
+      if (!w) return;
+      document.getElementById('note-editor-title').textContent = `マイメモ（No.${w.id} ${w.word}）`;
+      document.getElementById('note-editor-word-id').value = id;
+      document.getElementById('note-editor-text').value = notes[id] || '';
+      openModal('modal-note-editor');
+      return;
+    }
+
+    const synBtn = e.target.closest('[data-toggle-syn]');
+    if (synBtn) {
+      const id = Number(synBtn.dataset.toggleSyn);
+      const box = document.getElementById(`vocab-syn-${id}`);
+      if (!box) return;
+      if (!box.classList.contains('hidden')) { box.classList.add('hidden'); return; }
+      const target = words.find(w => w.id === id);
+      if (!target) return;
+      const syns = getSynonymsForWord(target);
+      box.innerHTML = syns.map(sw => `
+        <div class="syn-item">
+          <div>
+            <div class="cr-word"><span class="vocab-id">No.${sw.id}</span>${escapeHtml(sw.word)}<span class="cr-pos">${escapeHtml(sw.pos)}</span></div>
+            <div class="cr-meaning">${escapeHtml(sw.meaning)}</div>
+          </div>
+          <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(sw.word)}" style="width:30px;height:30px;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          </button>
+        </div>
+      `).join('');
+      box.classList.remove('hidden');
+      return;
+    }
+
+    const editBtn = e.target.closest('[data-edit-word]');
+    if (editBtn) {
+      const w = words.find(x => x.id === Number(editBtn.dataset.editWord));
+      if (!w) return;
+      document.getElementById('word-editor-title').textContent = '単語を編集';
+      document.getElementById('edit-word-original-id').value = w.id;
+      document.getElementById('edit-word-id').value = w.id;
+      document.getElementById('edit-word-en').value = w.word;
+      document.getElementById('edit-word-meaning').value = w.meaning;
+      document.getElementById('edit-word-pos').value = w.pos;
+      document.getElementById('edit-word-ex').value = w.example;
+      document.getElementById('edit-word-exja').value = w.exampleJa;
+      openModal('modal-word-editor');
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-delete-word]');
+    if (delBtn) {
+      const w = words.find(x => x.id === Number(delBtn.dataset.deleteWord));
+      if (!w) return;
+      pendingDeleteId = w.id;
+      const msg = document.getElementById('delete-word-msg');
+      if (msg) msg.textContent = `No.${w.id}「${w.word}」を削除しますか？`;
+      openModal('modal-delete-word');
+    }
+  });
+
+  on('btn-save-modal-note', 'click', () => {
+    const id = Number(document.getElementById('note-editor-word-id').value);
+    const txt = document.getElementById('note-editor-text').value;
+    saveWordNote(id, txt);
+    closeModal('modal-note-editor');
+    renderVocab();
+    showToast('マイメモを保存しました');
+  });
+
+  on('btn-vocab-add', 'click', () => {
+    document.getElementById('word-editor-title').textContent = '単語を追加';
+    document.getElementById('edit-word-original-id').value = '';
+    document.getElementById('edit-word-id').value = getMaxWordId() + 1;
+    document.getElementById('edit-word-en').value = '';
+    document.getElementById('edit-word-meaning').value = '';
+    document.getElementById('edit-word-pos').value = '動詞';
+    document.getElementById('edit-word-ex').value = '';
+    document.getElementById('edit-word-exja').value = '';
+    openModal('modal-word-editor');
+  });
+
+  on('btn-save-word', 'click', () => {
+    const origId = document.getElementById('edit-word-original-id').value;
+    const id = Number(document.getElementById('edit-word-id').value);
+    const word = document.getElementById('edit-word-en').value.trim();
+    const meaning = document.getElementById('edit-word-meaning').value.trim();
+    const pos = document.getElementById('edit-word-pos').value.trim();
+    const example = document.getElementById('edit-word-ex').value.trim();
+    const exampleJa = document.getElementById('edit-word-exja').value.trim();
+
+    if (!id || id < 1 || !word || !meaning) {
+      showToast('番号・英単語・意味は必須です');
+      return;
+    }
+    if (origId && Number(origId) !== id) {
+      const oid = Number(origId);
+      customWords = customWords.filter(w => w.id !== oid);
+      if (builtInWords.some(w => w.id === oid) && !deletedIds.includes(oid)) deletedIds.push(oid);
+    }
+    customWords = customWords.filter(w => w.id !== id);
+    customWords.push({ id, word, meaning, pos, example, exampleJa, isCustom: true });
+    deletedIds = deletedIds.filter(d => d !== id);
+
+    storageSet(KEYS.CUSTOM_WORDS, customWords);
+    storageSet(KEYS.DELETED_IDS, deletedIds);
+    rebuildWordsList();
+    closeModal('modal-word-editor');
+    renderHome();
+    renderVocab();
+    showToast('単語を保存しました');
+  });
+
+  on('btn-confirm-delete-word', 'click', () => {
+    if (pendingDeleteId !== null) {
+      const id = pendingDeleteId;
+      customWords = customWords.filter(w => w.id !== id);
+      if (builtInWords.some(w => w.id === id) && !deletedIds.includes(id)) deletedIds.push(id);
+      reviewIds = reviewIds.filter(x => x !== id);
+      storageSet(KEYS.CUSTOM_WORDS, customWords);
+      storageSet(KEYS.DELETED_IDS, deletedIds);
+      storageSet(KEYS.REVIEW, reviewIds);
+      pendingDeleteId = null;
+      rebuildWordsList();
+      renderHome();
+      renderVocab();
+      showToast('単語を削除しました');
+    }
+    closeModal('modal-delete-word');
+  });
+
+  // CSV入出力
+  on('btn-csv-export', 'click', exportCsv);
+  on('btn-csv-import-open', 'click', () => {
+    const f = document.getElementById('csv-file-input');
+    const t = document.getElementById('csv-text-input');
+    if (f) f.value = '';
+    if (t) t.value = '';
+    openModal('modal-csv-import');
+  });
+  on('csv-file-input', 'change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const t = document.getElementById('csv-text-input');
+      if (t) t.value = String(reader.result || '');
+    };
+    reader.readAsText(file, 'UTF-8');
+  });
+  on('btn-run-csv-import', 'click', () => {
+    const t = document.getElementById('csv-text-input');
+    if (t) importCsv(t.value);
+  });
+
+  // モーダル閉じ
+  document.querySelectorAll('[data-close-modal]').forEach(btn => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+  });
+  document.querySelectorAll('.modal-backdrop').forEach(bg => {
+    bg.addEventListener('click', (e) => {
+      if (e.target === bg) bg.classList.remove('open');
+    });
+  });
+}
+
+/* =========================================================
+   17. 起動
+   ========================================================= */
+initData();
+applyTheme();
+bindEvents();
+renderHome();

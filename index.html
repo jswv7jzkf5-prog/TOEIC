@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light" data-contrast="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" id="meta-status-bar">
+  <meta name="apple-mobile-web-app-title" content="TOEIC単語">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="theme-color" content="#ffffff" id="meta-theme-color">
+  <title>TOEIC単語クイズ</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ヘッダー -->
+    <header class="app-header">
+      <div class="header-title">
+        <span>TOEIC単語</span>
+        <span class="header-badge" id="header-word-count">0語</span>
+      </div>
+      <button type="button" class="icon-btn" id="btn-theme-toggle" aria-label="テーマ切替"></button>
+    </header>
+
+    <!-- ==================== ホーム画面 ==================== -->
+    <main id="view-home" class="view active">
+      <!-- 単語ファイル未検出時の案内 -->
+      <div class="notice-banner hidden" id="no-words-banner">
+        単語データファイル（<code>words_01.js</code> など）が見つかりません。同じフォルダに配置するか、単語帳のCSVから読み込んでください。
+      </div>
+
+      <!-- 途中再開バナー -->
+      <section class="resume-banner hidden" id="resume-banner">
+        <div class="resume-banner-top">
+          <div>
+            <div class="resume-title" id="resume-banner-title">前回の続きから再開</div>
+            <div class="resume-sub" id="resume-banner-sub"></div>
+          </div>
+        </div>
+        <div class="resume-actions">
+          <button type="button" class="btn-primary" id="btn-resume-session" style="padding:9px 12px;font-size:13px;">続きから再開</button>
+          <button type="button" class="btn-secondary" id="btn-discard-session" style="width:auto;padding:9px 14px;font-size:13px;">破棄</button>
+        </div>
+      </section>
+
+      <!-- レベル / 範囲指定 -->
+      <section class="card">
+        <div class="seg-tabs" role="tablist">
+          <button type="button" class="seg-tab active" id="tab-mode-level">レベル選択</button>
+          <button type="button" class="seg-tab" id="tab-mode-range">範囲指定</button>
+        </div>
+
+        <div id="panel-mode-level">
+          <div class="level-grid" id="level-grid"></div>
+          <div class="special-level-grid">
+            <button type="button" class="wide-select-btn" id="btn-level-all">
+              <span>全単語（ミックス）</span>
+              <span class="sub" id="label-all-count">0語</span>
+            </button>
+            <button type="button" class="wide-select-btn" id="btn-level-due">
+              <span>今日の復習（期限切れ）</span>
+              <span class="sub" id="label-due-count">0語</span>
+            </button>
+            <button type="button" class="wide-select-btn" id="btn-level-review">
+              <span>間違えた単語だけ復習</span>
+              <span class="sub" id="label-review-count">0語</span>
+            </button>
+            <button type="button" class="wide-select-btn" id="btn-level-bookmark">
+              <span>★ブックマークだけ出題</span>
+              <span class="sub" id="label-bookmark-count">0語</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="panel-mode-range" class="hidden">
+          <div class="range-inputs">
+            <input type="number" inputmode="numeric" id="input-range-start" placeholder="開始番号" min="1">
+            <span class="range-sep">〜</span>
+            <input type="number" inputmode="numeric" id="input-range-end" placeholder="終了番号" min="1">
+          </div>
+          <div class="range-msg ok" id="range-status-msg"></div>
+        </div>
+      </section>
+
+      <!-- 品詞フィルタ & 覚えた除外 -->
+      <section class="card">
+        <div class="section-label">
+          <span>品詞フィルタ</span>
+          <span id="home-match-count">該当 0語</span>
+        </div>
+        <div class="chip-row" id="pos-filter-row" style="margin-bottom:10px;">
+          <button type="button" class="chip" data-pos="all">すべて</button>
+          <button type="button" class="chip" data-pos="verb">動詞</button>
+          <button type="button" class="chip" data-pos="noun">名詞</button>
+          <button type="button" class="chip" data-pos="adj">形容詞</button>
+          <button type="button" class="chip" data-pos="other">副詞・その他</button>
+        </div>
+        <div class="setting-row" style="padding-top:8px;border-top:1px solid var(--border);">
+          <div>
+            <div class="setting-label">覚えた単語を出題から除外する</div>
+            <div class="setting-desc" id="mastered-count-desc">覚えた単語：0語</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-exclude-mastered">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </section>
+
+      <!-- 出題設定 -->
+      <section class="card">
+        <div class="section-label">出題設定</div>
+
+        <div class="setting-row col">
+          <div class="setting-label">出題形式</div>
+          <div class="chip-row" id="quiz-type-row">
+            <button type="button" class="chip" data-type="en2ja">英→日</button>
+            <button type="button" class="chip" data-type="ja2en">日→英</button>
+            <button type="button" class="chip" data-type="random">ランダム</button>
+            <button type="button" class="chip" data-type="cloze">例文穴埋め</button>
+            <button type="button" class="chip" data-type="listening">リスニング</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">問題数</div>
+          <div class="chip-row" id="question-count-row">
+            <button type="button" class="chip" data-count="5">5問</button>
+            <button type="button" class="chip" data-count="10">10問</button>
+            <button type="button" class="chip" data-count="20">20問</button>
+            <button type="button" class="chip" data-count="all">全問</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">出題順</div>
+            <div class="setting-desc">おまかせは忘却曲線ベースで優先出題</div>
+          </div>
+          <div class="chip-row" id="sort-order-row">
+            <button type="button" class="chip" data-order="smart">おまかせ</button>
+            <button type="button" class="chip" data-order="random">ランダム</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 学習サポート設定 -->
+      <section class="card">
+        <div class="section-label">学習サポート・表示設定</div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">自動発音読み上げ</div>
+            <div class="setting-desc">問題表示・解説時に英語を自動再生</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-autospeak">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">読み上げ速度</div>
+          <div class="chip-row" id="speech-rate-row">
+            <button type="button" class="chip" data-rate="0.8">0.8x</button>
+            <button type="button" class="chip" data-rate="1.0">1.0x</button>
+            <button type="button" class="chip" data-rate="1.2">1.2x</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">効果音</div>
+            <div class="setting-desc">正誤音・連続正解で段階的に豪華化</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-sound">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">スマートモード</div>
+            <div class="setting-desc">解説なしで設定秒数後に自動進行</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-smart">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">スマート待機時間</div>
+          <div class="chip-row" id="smart-delay-row">
+            <button type="button" class="chip" data-delay="300">0.3秒</button>
+            <button type="button" class="chip" data-delay="500">0.5秒</button>
+            <button type="button" class="chip" data-delay="800">0.8秒</button>
+            <button type="button" class="chip" data-delay="1200">1.2秒</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">暗記モード</div>
+            <div class="setting-desc">選択肢を隠して思い出してから表示</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-memory">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">選択肢に番号を表示</div>
+            <div class="setting-desc">OFF時は回答前だけ隠して回答後に表示</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-choice-id">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">高コントラスト／モノクロ強調</div>
+            <div class="setting-desc">屋外やモノクロ表示でも見やすい配色</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-contrast">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </section>
+
+      <div class="home-debug-line" id="home-debug-line">読込済：0語（0ファイル）</div>
+    </main>
+
+    <!-- 固定スタートバー -->
+    <div class="fixed-start-bar" id="fixed-start-bar">
+      <div class="fixed-start-inner">
+        <div class="start-sub-row">
+          <button type="button" class="btn-sub-mode" id="btn-start-flashcard">フラッシュカード</button>
+          <button type="button" class="btn-sub-mode" id="btn-start-audio">聞き流し</button>
+        </div>
+        <button type="button" class="btn-primary" id="btn-start-quiz">クイズを開始</button>
+      </div>
+    </div>
+
+    <!-- ==================== クイズ画面 ==================== -->
+    <main id="view-quiz" class="view">
+      <div class="quiz-topbar">
+        <button type="button" class="icon-btn" id="btn-quiz-back" aria-label="ホームへ戻る">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+
+        <div class="quiz-progress-wrap">
+          <div class="quiz-meta-row">
+            <span id="quiz-progress-text">1 / 10</span>
+            <span id="quiz-streak-text"></span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="quiz-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="quiz-toggles">
+          <button type="button" class="icon-btn" id="btn-quiz-sound" title="効果音" aria-label="効果音切替"></button>
+          <button type="button" class="icon-btn" id="btn-quiz-smart" title="スマートモード" aria-label="スマートモード切替"></button>
+          <button type="button" class="icon-btn" id="btn-quiz-memory" title="暗記モード" aria-label="暗記モード切替"></button>
+        </div>
+      </div>
+
+      <!-- 問題カード -->
+      <section class="quiz-card">
+        <div class="quiz-badges">
+          <span class="pill" id="quiz-word-id">No.1</span>
+          <span class="pill" id="quiz-word-stat">初出題</span>
+          <span class="pill hidden" id="quiz-mode-badge"></span>
+          <span class="pill review hidden" id="quiz-review-badge">復習</span>
+        </div>
+        <div class="quiz-question-text" id="quiz-question-text"></div>
+        <div class="quiz-card-actions">
+          <button type="button" class="speak-pill-btn hidden" id="btn-quiz-speak">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <span id="btn-quiz-speak-label">発音を聞く</span>
+          </button>
+          <button type="button" class="hint-pill-btn" id="btn-quiz-pos-hint">品詞ヒント</button>
+        </div>
+      </section>
+
+      <!-- 4択エリア -->
+      <section class="choices-container" id="choices-container">
+        <button type="button" class="memory-toggle-bar hidden" id="btn-memory-bar"></button>
+        <div class="choices-inner">
+          <div class="choices-list" id="choices-list"></div>
+          <button type="button" class="memory-mask-banner hidden" id="memory-mask-banner">
+            <span class="memory-mask-title">タップして選択肢を表示</span>
+            <span class="memory-mask-sub">暗記モードON</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- わからない（パス）ボタン -->
+      <div class="pass-btn-wrap" id="pass-btn-wrap">
+        <button type="button" class="btn-pass" id="btn-quiz-pass">— わからない（パス）</button>
+      </div>
+
+      <!-- 直前タップの取り消し（回答直後・スマート待機中に表示） -->
+      <div class="pass-btn-wrap hidden" id="undo-btn-wrap">
+        <button type="button" class="btn-pass btn-undo" id="btn-quiz-undo">↺ 1つ戻す（取り消し）</button>
+      </div>
+
+      <!-- 回答後フィードバック -->
+      <section class="feedback-box hidden" id="quiz-feedback">
+        <div class="judge-banner" id="feedback-judge"></div>
+
+        <!-- クイック操作 -->
+        <div class="quick-actions-row">
+          <button type="button" class="btn-sm" id="btn-fb-fuzzy">あやふや（復習）</button>
+          <button type="button" class="btn-sm" id="btn-fb-bookmark">★ ブックマーク</button>
+          <button type="button" class="btn-sm" id="btn-fb-mastered">✓ 覚えた（除外）</button>
+          <button type="button" class="btn-sm" id="btn-fb-note-toggle">✎ マイメモ</button>
+        </div>
+
+        <!-- 折りたたみマイメモ -->
+        <div class="note-editor-box hidden" id="fb-note-box">
+          <textarea id="fb-note-input" rows="2" placeholder="語呂合わせや注意点など短いメモを入力..."></textarea>
+          <div style="display:flex;justify-content:flex-end;gap:6px;">
+            <button type="button" class="btn-sm primary" id="btn-fb-note-save">メモを保存</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-label">
+            <span>例文</span>
+            <span id="feedback-stat-latest"></span>
+          </div>
+          <div class="example-box">
+            <div class="example-en">
+              <span id="feedback-example-en"></span>
+              <button type="button" class="icon-btn" id="btn-feedback-speak-ex" aria-label="例文を読み上げ" style="width:32px;height:32px;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              </button>
+            </div>
+            <div class="example-ja" id="feedback-example-ja"></div>
+          </div>
+
+          <div class="section-label">4択の単語一覧（タップで発音）</div>
+          <div class="choice-review-list" id="feedback-choices-list"></div>
+
+          <div id="feedback-syn-section" class="hidden">
+            <div class="section-label" id="feedback-syn-title">類似語</div>
+            <div class="syn-list" id="feedback-syn-list"></div>
+            <button type="button" class="syn-more-btn hidden" id="btn-feedback-syn-more"></button>
+          </div>
+        </div>
+
+        <button type="button" class="btn-primary" id="btn-quiz-next">次の問題へ</button>
+      </section>
+    </main>
+
+    <!-- ==================== 高速フラッシュカード画面 ==================== -->
+    <main id="view-flashcard" class="view">
+      <div class="quiz-topbar">
+        <button type="button" class="icon-btn" id="btn-fc-back" aria-label="ホームへ戻る">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+
+        <div class="quiz-progress-wrap">
+          <div class="quiz-meta-row">
+            <span id="fc-progress-text">1 / 10</span>
+            <span id="fc-streak-text"></span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="fc-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="quiz-toggles">
+          <button type="button" class="icon-btn" id="btn-fc-sound" title="効果音" aria-label="効果音切替"></button>
+        </div>
+      </div>
+
+      <div id="fc-play-area">
+        <div class="fc-card" id="fc-card">
+          <div style="width:100%;">
+            <div class="quiz-badges">
+              <span class="pill" id="fc-word-id">No.1</span>
+              <span class="pill" id="fc-word-stat">初出題</span>
+            </div>
+            <div class="fc-word" id="fc-word-text"></div>
+            <button type="button" class="speak-pill-btn" id="btn-fc-speak">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              発音を聞く
+            </button>
+          </div>
+
+          <div class="fc-hint" id="fc-tap-hint">タップして意味を表示</div>
+
+          <div class="fc-back hidden" id="fc-back">
+            <div class="fc-meaning">
+              <span id="fc-meaning-text"></span>
+              <span class="cr-pos" id="fc-pos-text"></span>
+            </div>
+            <div class="example-box" id="fc-ex-box" style="margin-bottom:8px;">
+              <div class="example-en">
+                <span id="fc-example-en"></span>
+                <button type="button" class="icon-btn" id="btn-fc-speak-ex" aria-label="例文を読み上げ" style="width:30px;height:30px;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                </button>
+              </div>
+              <div class="example-ja" id="fc-example-ja"></div>
+            </div>
+            <div class="vocab-note-pill hidden" id="fc-note-view"></div>
+          </div>
+        </div>
+
+        <div class="fc-actions-2">
+          <button type="button" class="fc-btn-ng" id="btn-fc-ng">× まだ（復習）</button>
+          <button type="button" class="fc-btn-ok" id="btn-fc-ok">○ 覚えた（OK）</button>
+        </div>
+
+        <div class="quick-actions-row" style="justify-content:center;">
+          <button type="button" class="btn-sm" id="btn-fc-bookmark">☆ ブックマーク</button>
+          <button type="button" class="btn-sm" id="btn-fc-mastered">✓ 完全除外（覚えた）</button>
+        </div>
+      </div>
+
+      <!-- 完了サマリー -->
+      <section class="card result-hero hidden" id="fc-done-area">
+        <div class="section-label" style="justify-content:center;">フラッシュカード完了</div>
+        <div class="result-score" id="fc-done-score">OK 0 / まだ 0</div>
+        <div class="result-actions" style="margin-top:16px;">
+          <button type="button" class="btn-primary hidden" id="btn-fc-retry-ng">「まだ」だけもう一度</button>
+          <button type="button" class="btn-secondary" id="btn-fc-home">ホームへ戻る</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== 聞き流しモード画面 ==================== -->
+    <main id="view-audio" class="view">
+      <div class="quiz-topbar">
+        <button type="button" class="icon-btn" id="btn-audio-back" aria-label="ホームへ戻る">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="quiz-progress-wrap">
+          <div class="quiz-meta-row">
+            <span id="audio-progress-text">1 / 100</span>
+            <span id="audio-label-text">聞き流し</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="audio-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <section class="audio-card">
+        <div class="audio-step-badge" id="audio-step-badge">待機中</div>
+        <div class="quiz-badges">
+          <span class="pill" id="audio-word-id">No.1</span>
+          <span class="pill" id="audio-word-pos"></span>
+        </div>
+        <div class="audio-word" id="audio-word-text"></div>
+        <div class="audio-meaning" id="audio-meaning-text"></div>
+        <div class="example-box" id="audio-ex-box" style="text-align:left;margin-bottom:0;">
+          <div class="example-en" id="audio-example-en"></div>
+          <div class="example-ja" id="audio-example-ja"></div>
+        </div>
+      </section>
+
+      <div class="audio-controls">
+        <button type="button" class="audio-ctrl-btn" id="btn-audio-prev">◀ 前へ</button>
+        <button type="button" class="audio-ctrl-btn play-main" id="btn-audio-play">▶ 再生</button>
+        <button type="button" class="audio-ctrl-btn" id="btn-audio-next">次へ ▶</button>
+      </div>
+
+      <div class="quick-actions-row" style="justify-content:center;">
+        <button type="button" class="btn-sm" id="btn-audio-bm">☆ ブックマーク</button>
+        <button type="button" class="btn-sm" id="btn-audio-rev">復習に入れる</button>
+        <button type="button" class="btn-sm" id="btn-audio-mas">覚えた（除外）</button>
+      </div>
+
+      <section class="card">
+        <div class="section-label">聞き流し設定</div>
+        <div class="setting-row">
+          <div class="setting-label">日本語の意味も読み上げ</div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-audio-ja">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">英語例文も読み上げ</div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-audio-ex">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">シャッフル</div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-audio-shuffle">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">リピート（ループ）</div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-audio-loop">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">待機間隔</div>
+          <div class="chip-row" id="audio-gap-row">
+            <button type="button" class="chip" data-gap="500">0.5秒</button>
+            <button type="button" class="chip" data-gap="1000">1.0秒</button>
+            <button type="button" class="chip" data-gap="2000">2.0秒</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== 結果画面 ==================== -->
+    <main id="view-result" class="view">
+      <section class="card result-hero">
+        <div class="section-label" style="justify-content:center;" id="result-label">結果</div>
+        <div class="result-score" id="result-score">0 / 0</div>
+        <div class="result-meta">
+          <span id="result-rate">正答率 0%</span>
+          <span id="result-duration">所要時間 0分00秒</span>
+        </div>
+      </section>
+
+      <div class="result-actions">
+        <button type="button" class="btn-primary hidden" id="btn-result-review-wrong">このセットの間違いだけ復習</button>
+        <button type="button" class="btn-secondary" id="btn-result-retry">もう1回同じ設定で挑戦</button>
+        <button type="button" class="btn-secondary" id="btn-result-home">ホームに戻る</button>
+      </div>
+
+      <section class="card">
+        <div class="section-label">今回の問題一覧</div>
+        <div class="choice-review-list" id="result-items-list"></div>
+      </section>
+    </main>
+
+    <!-- ==================== 履歴・バックアップ画面 ==================== -->
+    <main id="view-history" class="view">
+      <!-- 今日の回答数 & 学習カレンダー -->
+      <section class="card">
+        <div class="section-label">学習記録（直近28日間）</div>
+        <div class="study-summary-grid">
+          <div class="study-stat-box">
+            <div class="study-stat-val" id="stat-today-count">0問</div>
+            <div class="study-stat-lbl">今日</div>
+          </div>
+          <div class="study-stat-box">
+            <div class="study-stat-val" id="stat-streak-days">0日</div>
+            <div class="study-stat-lbl">連続学習</div>
+          </div>
+          <div class="study-stat-box">
+            <div class="study-stat-val" id="stat-total-answers">0問</div>
+            <div class="study-stat-lbl">累計回答</div>
+          </div>
+        </div>
+        <div class="calendar-grid" id="study-calendar-grid"></div>
+        <div class="cal-detail" id="study-calendar-detail">マスをタップすると日別の回答数を表示</div>
+      </section>
+
+      <section class="card">
+        <div class="section-label">データバックアップ（JSON）</div>
+        <div class="vocab-toolbar">
+          <button type="button" class="btn-sm primary" id="btn-backup-export">JSONバックアップ書き出し</button>
+          <button type="button" class="btn-sm" id="btn-backup-import-open">JSONバックアップ復元</button>
+        </div>
+      </section>
+
+      <div class="section-label">
+        <span>スコア履歴</span>
+        <button type="button" class="btn-sm" id="btn-history-reset-open">履歴をリセット</button>
+      </div>
+      <div id="history-list"></div>
+    </main>
+
+    <!-- ==================== 単語帳画面 ==================== -->
+    <main id="view-vocab" class="view">
+      <section class="card vocab-controls">
+        <input type="search" id="vocab-search" placeholder="番号・英単語・意味・マイメモで検索...">
+        <div class="vocab-row">
+          <select id="vocab-filter-level"></select>
+          <select id="vocab-filter-pos">
+            <option value="all">品詞：すべて</option>
+            <option value="verb">動詞</option>
+            <option value="noun">名詞</option>
+            <option value="adj">形容詞</option>
+            <option value="other">副詞・その他</option>
+          </select>
+        </div>
+        <div class="vocab-row">
+          <select id="vocab-filter-flag">
+            <option value="all">状態：すべて</option>
+            <option value="weak">苦手・復習のみ</option>
+            <option value="bookmark">★ブックマークのみ</option>
+            <option value="mastered">覚えた除外のみ</option>
+            <option value="unmastered">未習得のみ</option>
+          </select>
+          <select id="vocab-sort">
+            <option value="id-asc">番号順（昇順）</option>
+            <option value="id-desc">番号順（降順）</option>
+            <option value="rate-asc">正答率低い順</option>
+            <option value="unseen">未出題優先</option>
+            <option value="oldest">最終回答が古い順</option>
+          </select>
+        </div>
+        <div class="vocab-toolbar">
+          <button type="button" class="btn-sm primary" id="btn-vocab-add">＋ 単語を追加</button>
+          <button type="button" class="btn-sm" id="btn-csv-import-open">CSVインポート</button>
+          <button type="button" class="btn-sm" id="btn-csv-export">CSVエクスポート</button>
+        </div>
+      </section>
+
+      <div class="section-label">
+        <span id="vocab-count-label">0語</span>
+      </div>
+      <div id="vocab-list"></div>
+      <button type="button" class="btn-secondary hidden" id="btn-vocab-more">さらに表示</button>
+
+      <!-- 読み込みファイル確認表示（デバッグ用） -->
+      <section class="card debug-card" id="vocab-debug-card">
+        <div class="section-label" style="margin-bottom:6px;">データ読み込み状況</div>
+        <div id="vocab-debug-body"></div>
+      </section>
+    </main>
+
+    <!-- ボトムナビ -->
+    <nav class="bottom-nav" id="bottom-nav">
+      <div class="bottom-nav-inner">
+        <button type="button" class="nav-item active" data-tab="home">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span>ホーム</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="history">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>履歴</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="vocab">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>単語帳</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- ==================== モーダル群 ==================== -->
+  <!-- 履歴リセット確認 -->
+  <div class="modal-backdrop" id="modal-reset-history">
+    <div class="modal-dialog">
+      <h2 class="modal-title">履歴をリセット</h2>
+      <p style="font-size:13px;color:var(--text-sub);margin:0 0 12px;">リセットする範囲を選択してください。この操作は元に戻せません。</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-danger" id="btn-reset-history-only">スコア履歴のみリセット</button>
+        <button type="button" class="btn-danger" id="btn-reset-history-and-stats">スコア履歴＋単語成績もリセット</button>
+        <button type="button" class="btn-secondary" data-close-modal="modal-reset-history">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JSONバックアップ復元 -->
+  <div class="modal-backdrop" id="modal-backup-import">
+    <div class="modal-dialog">
+      <h2 class="modal-title">JSONバックアップ復元</h2>
+      <p style="font-size:12px;color:var(--text-sub);margin:0 0 10px;">
+        書き出したバックアップファイル（<code>.json</code>）を選択してください。現在の履歴・成績・設定・メモ・カスタム単語・日別記録は上書きされます。
+      </p>
+      <div class="form-group">
+        <input type="file" id="backup-file-input" accept=".json,application/json">
+      </div>
+      <div class="notice-banner hidden" id="backup-preview-box" style="margin-bottom:8px;"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn-danger" id="btn-confirm-backup-restore" disabled>このバックアップで上書き復元</button>
+        <button type="button" class="btn-secondary" data-close-modal="modal-backup-import">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 単語追加・編集 -->
+  <div class="modal-backdrop" id="modal-word-editor">
+    <div class="modal-dialog">
+      <h2 class="modal-title" id="word-editor-title">単語を追加</h2>
+      <input type="hidden" id="edit-word-original-id">
+      <div class="form-group">
+        <label for="edit-word-id">単語番号（ID）</label>
+        <input type="number" inputmode="numeric" id="edit-word-id" min="1" required>
+      </div>
+      <div class="form-group">
+        <label for="edit-word-en">英単語</label>
+        <input type="text" id="edit-word-en" placeholder="例: acquire" required>
+      </div>
+      <div class="form-group">
+        <label for="edit-word-meaning">意味</label>
+        <input type="text" id="edit-word-meaning" placeholder="例: を習得する；を獲得する" required>
+      </div>
+      <div class="form-group">
+        <label for="edit-word-pos">品詞</label>
+        <input type="text" id="edit-word-pos" placeholder="例: 動詞 / 名詞 / 形容詞 / 副詞">
+      </div>
+      <div class="form-group">
+        <label for="edit-word-ex">英語例文</label>
+        <textarea id="edit-word-ex" rows="2"></textarea>
+      </div>
+      <div class="form-group">
+        <label for="edit-word-exja">例文の和訳</label>
+        <textarea id="edit-word-exja" rows="2"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-primary" id="btn-save-word">保存する</button>
+        <button type="button" class="btn-secondary" data-close-modal="modal-word-editor">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- マイメモ編集モーダル（単語帳用） -->
+  <div class="modal-backdrop" id="modal-note-editor">
+    <div class="modal-dialog">
+      <h2 class="modal-title" id="note-editor-title">マイメモ</h2>
+      <input type="hidden" id="note-editor-word-id">
+      <div class="form-group">
+        <textarea id="note-editor-text" rows="3" placeholder="覚え方や注意点をメモ..."></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-primary" id="btn-save-modal-note">保存する</button>
+        <button type="button" class="btn-secondary" data-close-modal="modal-note-editor">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 単語削除確認 -->
+  <div class="modal-backdrop" id="modal-delete-word">
+    <div class="modal-dialog">
+      <h2 class="modal-title">単語を削除</h2>
+      <p style="font-size:14px;margin:0 0 12px;" id="delete-word-msg"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn-danger" id="btn-confirm-delete-word">削除する</button>
+        <button type="button" class="btn-secondary" data-close-modal="modal-delete-word">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CSVインポート -->
+  <div class="modal-backdrop" id="modal-csv-import">
+    <div class="modal-dialog">
+      <h2 class="modal-title">CSVインポート</h2>
+      <p style="font-size:12px;color:var(--text-sub);margin:0 0 10px;">
+        形式: <code>level,word,meaning,pos,example,exampleJa</code>（1列目が数値ならIDとして使用。空欄時は自動採番）
+      </p>
+      <div class="form-group">
+        <label for="csv-file-input">CSVファイルを選択</label>
+        <input type="file" id="csv-file-input" accept=".csv,text/csv,text/plain">
+      </div>
+      <div class="form-group">
+        <label for="csv-text-input">またはCSVテキストを貼り付け</label>
+        <textarea id="csv-text-input" rows="5"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-primary" id="btn-run-csv-import">インポート実行</button>
+        <button type="button" class="btn-secondary" data-close-modal="modal-csv-import">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- 外部単語データファイル（存在しないファイルがあっても停止せず継続） -->
+  <script src="./words_01.js"></script>
+  <script src="./words_02.js"></script>
+  <script src="./words_03.js"></script>
+  <script src="./words_04.js"></script>
+  <script src="./words_05.js"></script>
+  <script src="./words_06.js"></script>
+  <script src="./words_07.js"></script>
+
+
+  <!-- 分割アプリスクリプト（読み込み順を維持してください） -->
+  <script src="./app_core.js"></script>
+  <script src="./app_home.js"></script>
+  <script src="./app_quiz.js"></script>
+  <script src="./app_modes.js"></script>
+  <script src="./app_data_views.js"></script>
+  <script src="./app_events.js"></script>
+</body>
+</html>

@@ -1,0 +1,735 @@
+'use strict';
+
+/* app_quiz.js : 出題順・4択生成・クイズ進行・結果画面 */
+
+/* =========================================================
+   10. 忘却曲線ベース出題順 & 4択生成（同義語除外）
+   ========================================================= */
+function sortWordsForQuiz(pool) {
+  if (settings.sortOrder === 'random') {
+    const arr = pool.slice();
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  const now = Date.now();
+  const scored = pool.map(w => {
+    const s = getWordStat(w.id);
+    let priority = 0;
+    const elapsedMin = s.lastAnsweredAt ? (now - s.lastAnsweredAt) / 60000 : 999999;
+
+    if (s.attempts === 0) {
+      priority = 100;
+    } else if (s.streak === 0) {
+      priority = 95 + Math.min(elapsedMin / 60, 10);
+    } else {
+      const rate = s.correct / s.attempts;
+      const intervals = [5, 15, 60, 360, 1440, 4320];
+      const targetMin = intervals[Math.min(s.streak, intervals.length - 1)];
+      const ratio = elapsedMin / targetMin;
+
+      if (rate < 0.5 && elapsedMin > 5) {
+        priority = 80 + Math.min(ratio * 10, 15);
+      } else if (ratio >= 1) {
+        priority = 55 + Math.min(ratio * 8, 25);
+      } else {
+        priority = 20 + ratio * 25;
+      }
+    }
+    priority += Math.random() * 14;
+    return { word: w, priority };
+  });
+
+  scored.sort((a, b) => b.priority - a.priority);
+  return scored.map(x => x.word);
+}
+
+function buildChoices(targetWord) {
+  const chosen = [targetWord];
+  const allOthers = words.filter(w => w.id !== targetWord.id);
+  const shuffled = allOthers.slice();
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  for (let i = 0; i < shuffled.length && chosen.length < 4; i++) {
+    const cand = shuffled[i];
+    if (!chosen.some(c => isSynonymPair(c, cand))) chosen.push(cand);
+  }
+  if (chosen.length < 4) {
+    for (let i = 0; i < shuffled.length && chosen.length < 4; i++) {
+      const cand = shuffled[i];
+      if (!chosen.some(c => c.id === cand.id)) chosen.push(cand);
+    }
+  }
+
+  for (let i = chosen.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [chosen[i], chosen[j]] = [chosen[j], chosen[i]];
+  }
+  return chosen;
+}
+
+/* =========================================================
+   11. 4択クイズ進行・途中保存・フィードバック
+   ========================================================= */
+function getCurrentRangeLabel() {
+  if (settings.mode === 'range') return `範囲 ${settings.rangeStart}〜${settings.rangeEnd}`;
+  if (settings.levelKey === 'all') return '全単語';
+  if (settings.levelKey === 'due') return '今日の復習';
+  if (settings.levelKey === 'review') return '復習モード';
+  if (settings.levelKey === 'bookmark') return '★ブックマーク';
+  const idx = Number(settings.levelKey);
+  return `${idx * 100 + 1}〜${(idx + 1) * 100}`;
+}
+
+function persistQuizSession() {
+  if (!quiz) return;
+  const elapsedSec = quiz.elapsedBaseSec + Math.round((Date.now() - quiz.sessionStartedAt) / 1000);
+  savedSession = {
+    questionIds: quiz.questions.map(w => w.id),
+    index: quiz.answered ? quiz.index + 1 : quiz.index,
+    correctCount: quiz.correctCount,
+    streak: quiz.streak,
+    elapsedBaseSec: elapsedSec,
+    isReviewMode: quiz.isReviewMode,
+    label: quiz.label,
+    quizType: quiz.quizType,
+    results: quiz.results.map(r => ({ id: r.word.id, status: r.status }))
+  };
+  if (savedSession.index >= savedSession.questionIds.length) {
+    clearQuizSession();
+  } else {
+    storageSet(KEYS.SESSION, savedSession);
+  }
+}
+
+function clearQuizSession() {
+  savedSession = null;
+  storageRemove(KEYS.SESSION);
+}
+
+function startQuiz(customPool, customLabel, isReviewRun) {
+  ensureAudioContext();
+  const pool = customPool || getFilteredWordsForHome().pool;
+  if (!pool || pool.length === 0) return;
+
+  const ordered = sortWordsForQuiz(pool);
+  const count = customPool
+    ? ordered.length
+    : (settings.questionCount === 'all' ? ordered.length : Math.min(Number(settings.questionCount), ordered.length));
+  const questions = ordered.slice(0, count);
+
+  quiz = {
+    questions,
+    index: 0,
+    correctCount: 0,
+    streak: 0,
+    sessionStartedAt: Date.now(),
+    elapsedBaseSec: 0,
+    answered: false,
+    lastChoiceId: null,
+    lastStatus: null,
+    currentChoices: [],
+    currentDirection: 'en2ja',
+    quizType: settings.quizType,
+    isReviewMode: (typeof isReviewRun === 'boolean') ? isReviewRun : (settings.mode === 'level' && settings.levelKey === 'review'),
+    label: customLabel || getCurrentRangeLabel(),
+    results: [],
+    memoryHidden: !!settings.memoryMode,
+    synExpanded: false,
+    posHintRevealed: false,
+    undoSnapshot: null
+  };
+
+  persistQuizSession();
+  showView('view-quiz');
+  syncQuizTopToggles();
+  renderQuestion();
+}
+
+function resumeQuizSession() {
+  if (!savedSession) return;
+  ensureAudioContext();
+  const wordMap = new Map(words.map(w => [w.id, w]));
+  const questions = savedSession.questionIds.map(id => wordMap.get(id)).filter(Boolean);
+  if (questions.length === 0 || savedSession.index >= questions.length) {
+    clearQuizSession();
+    renderHome();
+    return;
+  }
+  const results = (savedSession.results || []).map(r => {
+    const w = wordMap.get(r.id);
+    return w ? { word: w, status: r.status } : null;
+  }).filter(Boolean);
+
+  quiz = {
+    questions,
+    index: savedSession.index,
+    correctCount: savedSession.correctCount || 0,
+    streak: savedSession.streak || 0,
+    sessionStartedAt: Date.now(),
+    elapsedBaseSec: savedSession.elapsedBaseSec || 0,
+    answered: false,
+    lastChoiceId: null,
+    lastStatus: null,
+    currentChoices: [],
+    currentDirection: 'en2ja',
+    quizType: savedSession.quizType || settings.quizType,
+    isReviewMode: !!savedSession.isReviewMode,
+    label: savedSession.label || '前回の続き',
+    results,
+    memoryHidden: !!settings.memoryMode,
+    synExpanded: false,
+    posHintRevealed: false,
+    undoSnapshot: null
+  };
+
+  showView('view-quiz');
+  syncQuizTopToggles();
+  renderQuestion();
+}
+
+function syncQuizTopToggles() {
+  const soundSvg = settings.soundOn
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
+  const bSound = document.getElementById('btn-quiz-sound');
+  const bFcSound = document.getElementById('btn-fc-sound');
+  const bSmart = document.getElementById('btn-quiz-smart');
+  const bMem = document.getElementById('btn-quiz-memory');
+  if (bSound) { bSound.classList.toggle('active', !!settings.soundOn); bSound.innerHTML = soundSvg; }
+  if (bFcSound) { bFcSound.classList.toggle('active', !!settings.soundOn); bFcSound.innerHTML = soundSvg; }
+  if (bSmart) {
+    bSmart.classList.toggle('active', !!settings.smartMode);
+    bSmart.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+  }
+  if (bMem) {
+    bMem.classList.toggle('active', !!settings.memoryMode);
+    bMem.innerHTML = settings.memoryMode
+      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  }
+}
+
+function updateMemoryUI() {
+  const bar = document.getElementById('btn-memory-bar');
+  const banner = document.getElementById('memory-mask-banner');
+  if (!bar || !banner || !quiz) return;
+
+  if (!settings.memoryMode || quiz.answered) {
+    bar.classList.add('hidden');
+    banner.classList.add('hidden');
+    return;
+  }
+  bar.classList.remove('hidden');
+  if (quiz.memoryHidden) {
+    banner.classList.remove('hidden');
+    bar.textContent = '▼ 選択肢を表示する';
+  } else {
+    banner.classList.add('hidden');
+    bar.textContent = '▲ 選択肢を隠す';
+  }
+}
+
+function renderQuestion() {
+  if (!quiz) return;
+  clearTimeout(smartTimer);
+  smartTimer = null;
+
+  const w = quiz.questions[quiz.index];
+  quiz.answered = false;
+  quiz.lastChoiceId = null;
+  quiz.lastStatus = null;
+  quiz.synExpanded = false;
+  quiz.posHintRevealed = false;
+  quiz.undoSnapshot = null;
+  quiz.memoryHidden = !!settings.memoryMode;
+  quiz.currentChoices = buildChoices(w);
+
+  let dir = quiz.quizType;
+  if (dir === 'random') dir = Math.random() < 0.5 ? 'en2ja' : 'ja2en';
+  let clozeText = null;
+  if (dir === 'cloze') {
+    clozeText = makeClozeSentence(w.example, w.word);
+    if (!clozeText) dir = 'en2ja';
+  }
+  quiz.currentDirection = dir;
+
+  const total = quiz.questions.length;
+  const progText = document.getElementById('quiz-progress-text');
+  const progFill = document.getElementById('quiz-progress-fill');
+  const streakText = document.getElementById('quiz-streak-text');
+  if (progText) progText.textContent = `${quiz.index + 1} / ${total}`;
+  if (progFill) progFill.style.width = `${(quiz.index / total) * 100}%`;
+  if (streakText) streakText.textContent = quiz.streak >= 2 ? `${quiz.streak}連続正解中` : '';
+
+  const idEl = document.getElementById('quiz-word-id');
+  const statEl = document.getElementById('quiz-word-stat');
+  const modeBadge = document.getElementById('quiz-mode-badge');
+  const revBadge = document.getElementById('quiz-review-badge');
+  const qText = document.getElementById('quiz-question-text');
+  const speakBtn = document.getElementById('btn-quiz-speak');
+  const speakLbl = document.getElementById('btn-quiz-speak-label');
+  const passWrap = document.getElementById('pass-btn-wrap');
+
+  if (idEl) idEl.textContent = `No.${w.id}`;
+  if (statEl) statEl.textContent = formatStatShort(w.id);
+  if (revBadge) revBadge.classList.toggle('hidden', !quiz.isReviewMode);
+  if (passWrap) passWrap.classList.remove('hidden');
+  const undoWrap = document.getElementById('undo-btn-wrap');
+  if (undoWrap) undoWrap.classList.add('hidden');
+  const posHintBtn = document.getElementById('btn-quiz-pos-hint');
+  if (posHintBtn) {
+    posHintBtn.classList.remove('revealed');
+    posHintBtn.textContent = '品詞ヒント';
+  }
+
+  if (modeBadge) {
+    if (dir === 'cloze') { modeBadge.textContent = '例文穴埋め'; modeBadge.classList.remove('hidden'); }
+    else if (dir === 'listening') { modeBadge.textContent = 'リスニング'; modeBadge.classList.remove('hidden'); }
+    else { modeBadge.classList.add('hidden'); }
+  }
+
+  if (qText) {
+    qText.className = 'quiz-question-text';
+    if (dir === 'en2ja') {
+      qText.textContent = w.word;
+    } else if (dir === 'ja2en') {
+      qText.textContent = w.meaning;
+      qText.classList.add('ja-mode');
+    } else if (dir === 'cloze') {
+      qText.textContent = clozeText;
+      qText.classList.add('cloze-mode');
+    } else if (dir === 'listening') {
+      qText.textContent = '音声を聞いて意味を選んでください';
+      qText.classList.add('ja-mode');
+    }
+  }
+
+  if (speakBtn) {
+    speakBtn.classList.remove('listen-main');
+    if (dir === 'en2ja') {
+      speakBtn.classList.remove('hidden');
+      if (speakLbl) speakLbl.textContent = '発音を聞く';
+    } else if (dir === 'listening') {
+      speakBtn.classList.remove('hidden');
+      speakBtn.classList.add('listen-main');
+      if (speakLbl) speakLbl.textContent = 'もう一度聞く';
+    } else {
+      speakBtn.classList.add('hidden');
+    }
+  }
+
+  const listEl = document.getElementById('choices-list');
+  if (listEl) {
+    const hideIdClass = settings.showChoiceId ? '' : ' hidden';
+    listEl.innerHTML = quiz.currentChoices.map((c, idx) => {
+      const label = (dir === 'en2ja' || dir === 'listening') ? c.meaning : c.word;
+      return `<button type="button" class="choice-btn" data-choice-id="${c.id}">
+        <span class="choice-num">${idx + 1}</span>
+        <span class="choice-id-tag${hideIdClass}">No.${c.id}</span>
+        <span>${escapeHtml(label)}</span>
+        <span class="choice-mark" aria-hidden="true"></span>
+      </button>`;
+    }).join('');
+  }
+
+  const fb = document.getElementById('quiz-feedback');
+  if (fb) fb.classList.add('hidden');
+
+  updateMemoryUI();
+  persistQuizSession();
+
+  if (dir === 'listening') {
+    speakEnglish(w.word, true);
+  } else if (settings.autoSpeak && dir === 'en2ja') {
+    speakEnglish(w.word, false);
+  }
+}
+
+function handleAnswer(choiceId, isPass) {
+  if (!quiz || quiz.answered) return;
+  ensureAudioContext();
+
+  const target = quiz.questions[quiz.index];
+  const status = isPass ? 'pass' : (choiceId === target.id ? 'correct' : 'wrong');
+  const isCorrect = (status === 'correct');
+
+  // 取り消し（巻き戻し）用スナップショットを保存
+  const todayKey = formatDateKey(new Date());
+  const prevStat = stats[target.id] ? Object.assign({}, stats[target.id]) : null;
+  const hadDaily = Object.prototype.hasOwnProperty.call(dailyLog, todayKey);
+  const qTextEl = document.getElementById('quiz-question-text');
+  quiz.undoSnapshot = {
+    wordId: target.id,
+    hadStat: !!prevStat,
+    prevStat: prevStat,
+    todayKey: todayKey,
+    hadDaily: hadDaily,
+    prevDailyVal: hadDaily ? dailyLog[todayKey] : 0,
+    prevReviewIds: reviewIds.slice(),
+    prevCorrectCount: quiz.correctCount,
+    prevStreak: quiz.streak,
+    prevResultsLen: quiz.results.length,
+    prevQuestionText: qTextEl ? qTextEl.textContent : '',
+    prevQuestionClass: qTextEl ? qTextEl.className : 'quiz-question-text'
+  };
+
+  quiz.answered = true;
+  quiz.lastChoiceId = isPass ? null : choiceId;
+  quiz.lastStatus = status;
+  quiz.memoryHidden = false;
+  updateMemoryUI();
+
+  const passWrap = document.getElementById('pass-btn-wrap');
+  if (passWrap) passWrap.classList.add('hidden');
+  const undoWrap = document.getElementById('undo-btn-wrap');
+  if (undoWrap) undoWrap.classList.remove('hidden');
+
+  if (quiz.currentDirection === 'listening') {
+    const qText = document.getElementById('quiz-question-text');
+    if (qText) {
+      qText.className = 'quiz-question-text';
+      qText.textContent = target.word;
+    }
+  }
+
+  const s = getWordStat(target.id);
+  s.attempts += 1;
+  s.lastAnsweredAt = Date.now();
+  if (isCorrect) {
+    s.correct += 1;
+    s.streak += 1;
+    quiz.correctCount += 1;
+    quiz.streak += 1;
+    if (quiz.isReviewMode) {
+      reviewIds = reviewIds.filter(id => id !== target.id);
+      storageSet(KEYS.REVIEW, reviewIds);
+    }
+  } else {
+    s.streak = 0;
+    quiz.streak = 0;
+    if (!reviewIds.includes(target.id)) {
+      reviewIds.push(target.id);
+      storageSet(KEYS.REVIEW, reviewIds);
+    }
+  }
+  stats[target.id] = s;
+  storageSet(KEYS.STATS, stats);
+  recordDailyAnswer();
+
+  quiz.results.push({ word: target, status });
+  persistQuizSession();
+
+  if (isCorrect) {
+    const isMilestone = (quiz.streak > 0 && quiz.streak % 5 === 0);
+    playSoundCorrect(quiz.streak);
+    if (isMilestone) showToast(`${quiz.streak}連続正解！`, true);
+  } else {
+    playSoundWrong();
+  }
+
+  const streakText = document.getElementById('quiz-streak-text');
+  if (streakText) streakText.textContent = quiz.streak >= 2 ? `${quiz.streak}連続正解中` : '';
+
+  document.querySelectorAll('#choices-list .choice-btn').forEach(btn => {
+    const cid = Number(btn.dataset.choiceId);
+    const mark = btn.querySelector('.choice-mark');
+    const idTag = btn.querySelector('.choice-id-tag');
+    if (idTag) idTag.classList.remove('hidden');
+    btn.disabled = true;
+    if (cid === target.id) {
+      btn.classList.add('is-correct');
+      if (mark) mark.textContent = '○';
+    } else if (!isPass && cid === choiceId && !isCorrect) {
+      btn.classList.add('is-wrong');
+      if (mark) mark.textContent = '×';
+    }
+  });
+
+  const progFill = document.getElementById('quiz-progress-fill');
+  if (progFill) progFill.style.width = `${((quiz.index + 1) / quiz.questions.length) * 100}%`;
+
+  if (settings.smartMode) {
+    const delay = Number(settings.smartDelay) || 500;
+    smartTimer = setTimeout(() => {
+      smartTimer = null;
+      goNextQuestion();
+    }, delay);
+    return;
+  }
+
+  showFeedback(target, status);
+}
+
+function undoLastAnswer() {
+  if (!quiz || !quiz.answered || !quiz.undoSnapshot) return;
+  clearTimeout(smartTimer);
+  smartTimer = null;
+
+  const snap = quiz.undoSnapshot;
+  quiz.undoSnapshot = null;
+
+  if (snap.hadStat) {
+    stats[snap.wordId] = snap.prevStat;
+  } else {
+    delete stats[snap.wordId];
+  }
+  storageSet(KEYS.STATS, stats);
+
+  if (snap.hadDaily) {
+    dailyLog[snap.todayKey] = snap.prevDailyVal;
+  } else {
+    delete dailyLog[snap.todayKey];
+  }
+  storageSet(KEYS.DAILY_LOG, dailyLog);
+
+  reviewIds = snap.prevReviewIds;
+  storageSet(KEYS.REVIEW, reviewIds);
+
+  quiz.correctCount = snap.prevCorrectCount;
+  quiz.streak = snap.prevStreak;
+  quiz.results = quiz.results.slice(0, snap.prevResultsLen);
+  quiz.answered = false;
+  quiz.lastChoiceId = null;
+  quiz.lastStatus = null;
+  quiz.synExpanded = false;
+  quiz.memoryHidden = false;
+
+  const total = quiz.questions.length;
+  const progFill = document.getElementById('quiz-progress-fill');
+  const streakText = document.getElementById('quiz-streak-text');
+  const statEl = document.getElementById('quiz-word-stat');
+  if (progFill) progFill.style.width = `${(quiz.index / total) * 100}%`;
+  if (streakText) streakText.textContent = quiz.streak >= 2 ? `${quiz.streak}連続正解中` : '';
+  if (statEl) statEl.textContent = formatStatShort(snap.wordId);
+
+  const qText = document.getElementById('quiz-question-text');
+  if (qText) {
+    qText.className = snap.prevQuestionClass;
+    qText.textContent = snap.prevQuestionText;
+  }
+
+  document.querySelectorAll('#choices-list .choice-btn').forEach(btn => {
+    btn.disabled = false;
+    btn.classList.remove('is-correct', 'is-wrong');
+    const mark = btn.querySelector('.choice-mark');
+    if (mark) mark.textContent = '';
+    const idTag = btn.querySelector('.choice-id-tag');
+    if (idTag) idTag.classList.toggle('hidden', !settings.showChoiceId);
+  });
+
+  const fb = document.getElementById('quiz-feedback');
+  if (fb) fb.classList.add('hidden');
+  const undoWrap = document.getElementById('undo-btn-wrap');
+  if (undoWrap) undoWrap.classList.add('hidden');
+  const passWrap = document.getElementById('pass-btn-wrap');
+  if (passWrap) passWrap.classList.remove('hidden');
+
+  updateMemoryUI();
+  persistQuizSession();
+  showToast('直前の回答を取り消しました');
+}
+
+function syncFeedbackQuickButtons(targetId) {
+  const bFuzzy = document.getElementById('btn-fb-fuzzy');
+  const bBm = document.getElementById('btn-fb-bookmark');
+  const bMaster = document.getElementById('btn-fb-mastered');
+  const bNote = document.getElementById('btn-fb-note-toggle');
+
+  const isRev = reviewIds.includes(targetId);
+  const isBm = bookmarkedIds.includes(targetId);
+  const isMas = masteredIds.includes(targetId);
+  const hasNote = !!notes[targetId];
+
+  if (bFuzzy) {
+    bFuzzy.classList.toggle('active-flag', isRev);
+    bFuzzy.textContent = isRev ? '✓ 復習リスト登録中' : 'あやふや（復習に入れる）';
+  }
+  if (bBm) {
+    bBm.classList.toggle('active-flag', isBm);
+    bBm.textContent = isBm ? '★ ブックマーク済' : '☆ ブックマーク';
+  }
+  if (bMaster) {
+    bMaster.classList.toggle('active-flag', isMas);
+    bMaster.textContent = isMas ? '✓ 覚えた（除外中）' : '覚えた（除外）';
+  }
+  if (bNote) {
+    bNote.classList.toggle('active-flag', hasNote);
+    bNote.textContent = hasNote ? '✎ メモあり' : '✎ マイメモ';
+  }
+}
+
+function showFeedback(target, status) {
+  const fb = document.getElementById('quiz-feedback');
+  const judge = document.getElementById('feedback-judge');
+  const statLatest = document.getElementById('feedback-stat-latest');
+  const exEn = document.getElementById('feedback-example-en');
+  const exJa = document.getElementById('feedback-example-ja');
+  const choicesList = document.getElementById('feedback-choices-list');
+  const nextBtn = document.getElementById('btn-quiz-next');
+  const noteBox = document.getElementById('fb-note-box');
+  const noteInput = document.getElementById('fb-note-input');
+
+  if (judge) {
+    judge.className = 'judge-banner ' + status;
+    const label = status === 'correct' ? '○ 正解' : (status === 'pass' ? '— パス（復習に追加）' : '× 不正解');
+    judge.innerHTML = `<span>${label}</span><span style="font-size:14px;">${escapeHtml(target.word)}</span>`;
+  }
+  if (statLatest) statLatest.textContent = `累計 ${formatStatShort(target.id)}`;
+  if (exEn) exEn.textContent = target.example || '（例文なし）';
+  if (exJa) exJa.textContent = target.exampleJa || '';
+
+  if (noteBox) noteBox.classList.add('hidden');
+  if (noteInput) noteInput.value = notes[target.id] || '';
+  syncFeedbackQuickButtons(target.id);
+
+  if (choicesList) {
+    choicesList.innerHTML = quiz.currentChoices.map(c => {
+      const isTarget = c.id === target.id;
+      return `<div class="choice-review-item${isTarget ? ' target' : ''}" data-speak="${escapeHtml(c.word)}">
+        <div>
+          <div class="cr-word">${isTarget ? '○ ' : ''}<span class="vocab-id">No.${c.id}</span>${escapeHtml(c.word)}<span class="cr-pos">${escapeHtml(c.pos)}</span></div>
+          <div class="cr-meaning">${escapeHtml(c.meaning)}</div>
+        </div>
+        <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(c.word)}" aria-label="発音" style="width:32px;height:32px;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+        </button>
+      </div>`;
+    }).join('');
+  }
+
+  renderFeedbackSynonyms(target);
+
+  if (nextBtn) {
+    nextBtn.textContent = (quiz.index + 1 >= quiz.questions.length) ? '結果を見る' : '次の問題へ';
+  }
+  if (fb) fb.classList.remove('hidden');
+
+  if (settings.autoSpeak && (quiz.currentDirection === 'ja2en' || quiz.currentDirection === 'cloze')) {
+    speakEnglish(target.word, false);
+  }
+}
+
+function renderFeedbackSynonyms(target) {
+  const sec = document.getElementById('feedback-syn-section');
+  const title = document.getElementById('feedback-syn-title');
+  const list = document.getElementById('feedback-syn-list');
+  const moreBtn = document.getElementById('btn-feedback-syn-more');
+  if (!sec || !list || !moreBtn) return;
+
+  const syns = getSynonymsForWord(target);
+  if (syns.length === 0) {
+    sec.classList.add('hidden');
+    return;
+  }
+  sec.classList.remove('hidden');
+  if (title) title.textContent = `類似語（${syns.length}件）`;
+
+  const visible = (syns.length >= 6 && !quiz.synExpanded) ? syns.slice(0, 5) : syns;
+  list.innerHTML = visible.map(sw => `
+    <div class="syn-item">
+      <div>
+        <div class="cr-word"><span class="vocab-id">No.${sw.id}</span>${escapeHtml(sw.word)}<span class="cr-pos">${escapeHtml(sw.pos)}</span></div>
+        <div class="cr-meaning">${escapeHtml(sw.meaning)}</div>
+      </div>
+      <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(sw.word)}" aria-label="発音" style="width:30px;height:30px;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+      </button>
+    </div>
+  `).join('');
+
+  if (syns.length >= 6) {
+    moreBtn.classList.remove('hidden');
+    moreBtn.textContent = quiz.synExpanded ? '折りたたむ' : `すべて表示（全${syns.length}件）`;
+  } else {
+    moreBtn.classList.add('hidden');
+  }
+}
+
+function goNextQuestion() {
+  if (!quiz) return;
+  if (quiz.index + 1 < quiz.questions.length) {
+    quiz.index += 1;
+    renderQuestion();
+  } else {
+    finishQuiz();
+  }
+}
+
+function renderResultItems() {
+  const listEl = document.getElementById('result-items-list');
+  if (!listEl || !quiz) return;
+  listEl.innerHTML = quiz.results.map(r => {
+    const w = r.word;
+    const symbol = r.status === 'correct' ? '○' : (r.status === 'pass' ? '—' : '×');
+    const isRev = reviewIds.includes(w.id);
+    const isBm = bookmarkedIds.includes(w.id);
+    const isMas = masteredIds.includes(w.id);
+    return `<div class="result-item-card">
+      <div class="result-item-top">
+        <div>
+          <div class="cr-word">
+            <span style="margin-right:6px;">${symbol}</span>${escapeHtml(w.word)}<span class="cr-pos">${escapeHtml(w.pos)}</span>
+          </div>
+          <div class="cr-meaning">${escapeHtml(w.meaning)}（累計 ${formatStatShort(w.id)}）</div>
+        </div>
+        <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(w.word)}" aria-label="発音" style="width:32px;height:32px;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+        </button>
+      </div>
+      <div class="result-item-flags">
+        <button type="button" class="btn-sm${isRev ? ' active-flag' : ''}" data-res-flag="review" data-id="${w.id}">${isRev ? '✓ 復習中' : 'あやふや'}</button>
+        <button type="button" class="btn-sm${isBm ? ' active-flag' : ''}" data-res-flag="bookmark" data-id="${w.id}">${isBm ? '★ 登録済' : '☆ ★'}</button>
+        <button type="button" class="btn-sm${isMas ? ' active-flag' : ''}" data-res-flag="mastered" data-id="${w.id}">${isMas ? '✓ 覚えた' : '覚えた'}</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function finishQuiz() {
+  if (!quiz) return;
+  const durationSec = Math.max(1, quiz.elapsedBaseSec + Math.round((Date.now() - quiz.sessionStartedAt) / 1000));
+  const total = quiz.questions.length;
+  const rate = Math.round((quiz.correctCount / total) * 100);
+
+  clearQuizSession();
+
+  historyList.unshift({
+    id: Date.now(),
+    date: new Date().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    label: quiz.label,
+    correct: quiz.correctCount,
+    total,
+    rate,
+    durationSec
+  });
+  if (historyList.length > 200) historyList = historyList.slice(0, 200);
+  storageSet(KEYS.HISTORY, historyList);
+
+  const lbl = document.getElementById('result-label');
+  const score = document.getElementById('result-score');
+  const rateEl = document.getElementById('result-rate');
+  const durEl = document.getElementById('result-duration');
+  const wrongBtn = document.getElementById('btn-result-review-wrong');
+
+  if (lbl) lbl.textContent = quiz.label;
+  if (score) score.textContent = `${quiz.correctCount} / ${total}`;
+  if (rateEl) rateEl.textContent = `正答率 ${rate}%`;
+  if (durEl) durEl.textContent = `所要時間 ${formatDuration(durationSec)}`;
+
+  const wrongWords = quiz.results.filter(r => r.status !== 'correct').map(r => r.word);
+  if (wrongBtn) {
+    wrongBtn.classList.toggle('hidden', wrongWords.length === 0);
+    wrongBtn.textContent = `このセットの間違いだけ復習（${wrongWords.length}語）`;
+  }
+
+  renderResultItems();
+  showView('view-result');
+}
