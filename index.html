@@ -65,6 +65,10 @@
               <span>間違えた単語だけ復習</span>
               <span class="sub" id="label-review-count">0語</span>
             </button>
+            <button type="button" class="wide-select-btn" id="btn-level-acquired">
+              <span>習得済みだけ復習</span>
+              <span class="sub" id="label-acquired-count">0語</span>
+            </button>
             <button type="button" class="wide-select-btn" id="btn-level-bookmark">
               <span>★ブックマークだけ出題</span>
               <span class="sub" id="label-bookmark-count">0語</span>
@@ -96,6 +100,16 @@
           <button type="button" class="chip" data-pos="other">副詞・その他</button>
         </div>
         <div class="setting-row" style="padding-top:8px;border-top:1px solid var(--border);">
+          <div>
+            <div class="setting-label">習得済みの単語を出題から除外する</div>
+            <div class="setting-desc" id="acquired-count-desc">未習得のみ出題（習得済み：0語）</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-exclude-acquired">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
           <div>
             <div class="setting-label">覚えた単語を出題から除外する</div>
             <div class="setting-desc" id="mastered-count-desc">覚えた単語：0語</div>
@@ -182,7 +196,7 @@
         <div class="setting-row">
           <div>
             <div class="setting-label">スマートモード</div>
-            <div class="setting-desc">解説なしで設定秒数後に自動進行</div>
+            <div class="setting-desc">正解時のみ自動進行（不正解・パス時は解説を表示して停止）</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="toggle-home-smart">
@@ -417,9 +431,12 @@
           </div>
         </div>
 
-        <div class="fc-actions-2">
+        <div class="fc-actions-2" id="fc-actions-2">
           <button type="button" class="fc-btn-ng" id="btn-fc-ng">× まだ（復習）</button>
           <button type="button" class="fc-btn-ok" id="btn-fc-ok">○ 覚えた（OK）</button>
+        </div>
+        <div class="hidden" id="fc-next-wrap" style="margin-bottom:10px;">
+          <button type="button" class="btn-primary" id="btn-fc-next">次のカードへ</button>
         </div>
 
         <div class="quick-actions-row" style="justify-content:center;">
@@ -601,10 +618,12 @@
         <div class="vocab-row">
           <select id="vocab-filter-flag">
             <option value="all">状態：すべて</option>
+            <option value="acquired">習得済み（正解済み）のみ</option>
+            <option value="unacquired">未習得（未正解・間違い）のみ</option>
             <option value="weak">苦手・復習のみ</option>
             <option value="bookmark">★ブックマークのみ</option>
             <option value="mastered">覚えた除外のみ</option>
-            <option value="unmastered">未習得のみ</option>
+            <option value="unmastered">覚えた除外以外</option>
           </select>
           <select id="vocab-sort">
             <option value="id-asc">番号順（昇順）</option>

@@ -152,7 +152,11 @@ function renderVocab() {
     }
     if (vocabState.pos !== 'all' && normalizePos(w.pos) !== vocabState.pos) return false;
 
-    if (vocabState.flag === 'weak') {
+    if (vocabState.flag === 'acquired') {
+      if (!isAcquiredWord(w.id)) return false;
+    } else if (vocabState.flag === 'unacquired') {
+      if (isAcquiredWord(w.id)) return false;
+    } else if (vocabState.flag === 'weak') {
       const s = getWordStat(w.id);
       const isLow = s.attempts > 0 && (s.correct / s.attempts) < 0.5;
       if (!revSet.has(w.id) && !isLow) return false;

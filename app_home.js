@@ -81,6 +81,8 @@ function getFilteredWordsForHome() {
     } else if (settings.levelKey === 'review') {
       const revSet = new Set(reviewIds);
       pool = words.filter(w => revSet.has(w.id));
+    } else if (settings.levelKey === 'acquired') {
+      pool = words.filter(w => isAcquiredWord(w.id));
     } else if (settings.levelKey === 'bookmark') {
       const bmSet = new Set(bookmarkedIds);
       pool = words.filter(w => bmSet.has(w.id));
@@ -112,6 +114,11 @@ function getFilteredWordsForHome() {
 
   if (!rangeError && settings.posFilter !== 'all') {
     pool = pool.filter(w => normalizePos(w.pos) === settings.posFilter);
+  }
+
+  const skipExcludeAcquired = (settings.mode === 'level' && (settings.levelKey === 'acquired' || settings.levelKey === 'due'));
+  if (!rangeError && settings.excludeAcquired && !skipExcludeAcquired) {
+    pool = pool.filter(w => !isAcquiredWord(w.id));
   }
 
   if (!rangeError && settings.excludeMastered) {
@@ -196,25 +203,33 @@ function renderHome() {
   const btnAll = document.getElementById('btn-level-all');
   const btnDue = document.getElementById('btn-level-due');
   const btnRev = document.getElementById('btn-level-review');
+  const btnAcq = document.getElementById('btn-level-acquired');
   const btnBm = document.getElementById('btn-level-bookmark');
   const lblAll = document.getElementById('label-all-count');
   const lblDue = document.getElementById('label-due-count');
   const lblRev = document.getElementById('label-review-count');
+  const lblAcq = document.getElementById('label-acquired-count');
   const lblBm = document.getElementById('label-bookmark-count');
 
   const validDueCount = words.filter(w => isDueForReview(w.id) && (!settings.excludeMastered || !masterSet.has(w.id))).length;
   const validRevCount = words.filter(w => reviewIds.includes(w.id)).length;
+  const validAcqCount = words.filter(w => isAcquiredWord(w.id)).length;
   const validBmCount = words.filter(w => bookmarkedIds.includes(w.id)).length;
   const validMasterCount = words.filter(w => masterSet.has(w.id)).length;
 
   if (btnAll) btnAll.classList.toggle('active', settings.levelKey === 'all');
   if (btnDue) btnDue.classList.toggle('active', settings.levelKey === 'due');
   if (btnRev) btnRev.classList.toggle('active', settings.levelKey === 'review');
+  if (btnAcq) btnAcq.classList.toggle('active', settings.levelKey === 'acquired');
   if (btnBm) btnBm.classList.toggle('active', settings.levelKey === 'bookmark');
   if (lblAll) lblAll.textContent = `${words.length}語`;
   if (lblDue) lblDue.textContent = `${validDueCount}語`;
   if (lblRev) lblRev.textContent = `${validRevCount}語`;
+  if (lblAcq) lblAcq.textContent = `${validAcqCount}語`;
   if (lblBm) lblBm.textContent = `${validBmCount}語`;
+
+  const acqDesc = document.getElementById('acquired-count-desc');
+  if (acqDesc) acqDesc.textContent = `未習得のみ出題（習得済み：${validAcqCount}語）`;
 
   const masterDesc = document.getElementById('mastered-count-desc');
   if (masterDesc) masterDesc.textContent = `覚えた単語：${validMasterCount}語`;
@@ -235,6 +250,7 @@ function renderHome() {
 
   // トグル同期
   const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = !!val; };
+  setChk('toggle-home-exclude-acquired', settings.excludeAcquired);
   setChk('toggle-home-exclude-mastered', settings.excludeMastered);
   setChk('toggle-home-autospeak', settings.autoSpeak);
   setChk('toggle-home-sound', settings.soundOn);

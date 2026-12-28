@@ -23,10 +23,11 @@ const KEYS = {
 
 const DEFAULT_SETTINGS = {
   mode: 'level',          // 'level' | 'range'
-  levelKey: 'all',        // '0','1'... | 'all' | 'due' | 'review' | 'bookmark'
+  levelKey: 'all',        // '0','1'... | 'all' | 'due' | 'review' | 'acquired' | 'bookmark'
   rangeStart: 1,
   rangeEnd: 100,
   posFilter: 'all',       // 'all' | 'verb' | 'noun' | 'adj' | 'other'
+  excludeAcquired: true,
   excludeMastered: true,
   quizType: 'en2ja',      // 'en2ja' | 'ja2en' | 'random' | 'cloze' | 'listening'
   questionCount: '10',    // '5' | '10' | '20' | 'all'
@@ -490,6 +491,12 @@ function getWordStat(id) {
   const s = stats[id];
   if (!s) return { attempts: 0, correct: 0, lastAnsweredAt: 0, streak: 0 };
   return s;
+}
+
+// 正解済み・直近正解かつ復習リスト外の自動「習得済み」判定
+function isAcquiredWord(wordId) {
+  const s = getWordStat(wordId);
+  return s.correct > 0 && s.streak > 0 && !reviewIds.includes(wordId);
 }
 
 // 忘却曲線ベース：今日の復習（期限切れ）判定

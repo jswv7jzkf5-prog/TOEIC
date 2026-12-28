@@ -82,6 +82,7 @@ function getCurrentRangeLabel() {
   if (settings.levelKey === 'all') return '全単語';
   if (settings.levelKey === 'due') return '今日の復習';
   if (settings.levelKey === 'review') return '復習モード';
+  if (settings.levelKey === 'acquired') return '習得済み復習';
   if (settings.levelKey === 'bookmark') return '★ブックマーク';
   const idx = Number(settings.levelKey);
   return `${idx * 100 + 1}〜${(idx + 1) * 100}`;
@@ -408,7 +409,7 @@ function handleAnswer(choiceId, isPass) {
     s.streak += 1;
     quiz.correctCount += 1;
     quiz.streak += 1;
-    if (quiz.isReviewMode) {
+    if (reviewIds.includes(target.id)) {
       reviewIds = reviewIds.filter(id => id !== target.id);
       storageSet(KEYS.REVIEW, reviewIds);
     }
@@ -456,7 +457,7 @@ function handleAnswer(choiceId, isPass) {
   const progFill = document.getElementById('quiz-progress-fill');
   if (progFill) progFill.style.width = `${((quiz.index + 1) / quiz.questions.length) * 100}%`;
 
-  if (settings.smartMode) {
+  if (settings.smartMode && isCorrect) {
     const delay = Number(settings.smartDelay) || 500;
     smartTimer = setTimeout(() => {
       smartTimer = null;

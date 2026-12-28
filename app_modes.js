@@ -19,6 +19,7 @@ function startFlashcard(customPool) {
     cards: ordered.slice(0, count),
     index: 0,
     revealed: false,
+    pausedForReview: false,
     okCount: 0,
     ngCount: 0,
     streak: 0,
@@ -48,6 +49,12 @@ function renderFlashcard() {
   if (!fc) return;
   const w = fc.cards[fc.index];
   fc.revealed = false;
+  fc.pausedForReview = false;
+
+  const actions2 = document.getElementById('fc-actions-2');
+  const nextWrap = document.getElementById('fc-next-wrap');
+  if (actions2) actions2.classList.remove('hidden');
+  if (nextWrap) nextWrap.classList.add('hidden');
 
   const total = fc.cards.length;
   const progText = document.getElementById('fc-progress-text');
@@ -103,8 +110,30 @@ function revealFlashcard() {
   if (backEl) backEl.classList.remove('hidden');
 }
 
-function handleFlashcardAnswer(isOk) {
+function goNextFlashcard() {
   if (!fc) return;
+  if (fc.index + 1 < fc.cards.length) {
+    fc.index += 1;
+    renderFlashcard();
+  } else {
+    const progFill = document.getElementById('fc-progress-fill');
+    if (progFill) progFill.style.width = '100%';
+    const playArea = document.getElementById('fc-play-area');
+    const doneArea = document.getElementById('fc-done-area');
+    const doneScore = document.getElementById('fc-done-score');
+    const retryNg = document.getElementById('btn-fc-retry-ng');
+    if (playArea) playArea.classList.add('hidden');
+    if (doneArea) doneArea.classList.remove('hidden');
+    if (doneScore) doneScore.textContent = `OK ${fc.okCount}枚 / まだ ${fc.ngCount}枚`;
+    if (retryNg) {
+      retryNg.classList.toggle('hidden', fc.ngCards.length === 0);
+      retryNg.textContent = `「まだ」だけもう一度（${fc.ngCards.length}枚）`;
+    }
+  }
+}
+
+function handleFlashcardAnswer(isOk) {
+  if (!fc || fc.pausedForReview) return;
   ensureAudioContext();
   const w = fc.cards[fc.index];
   const s = getWordStat(w.id);
@@ -116,7 +145,7 @@ function handleFlashcardAnswer(isOk) {
     s.streak += 1;
     fc.okCount += 1;
     fc.streak += 1;
-    if (fc.isReviewMode) {
+    if (reviewIds.includes(w.id)) {
       reviewIds = reviewIds.filter(id => id !== w.id);
       storageSet(KEYS.REVIEW, reviewIds);
     }
@@ -138,24 +167,28 @@ function handleFlashcardAnswer(isOk) {
   storageSet(KEYS.STATS, stats);
   recordDailyAnswer();
 
-  if (fc.index + 1 < fc.cards.length) {
-    fc.index += 1;
-    renderFlashcard();
-  } else {
-    const progFill = document.getElementById('fc-progress-fill');
-    if (progFill) progFill.style.width = '100%';
-    const playArea = document.getElementById('fc-play-area');
-    const doneArea = document.getElementById('fc-done-area');
-    const doneScore = document.getElementById('fc-done-score');
-    const retryNg = document.getElementById('btn-fc-retry-ng');
-    if (playArea) playArea.classList.add('hidden');
-    if (doneArea) doneArea.classList.remove('hidden');
-    if (doneScore) doneScore.textContent = `OK ${fc.okCount}枚 / まだ ${fc.ngCount}枚`;
-    if (retryNg) {
-      retryNg.classList.toggle('hidden', fc.ngCards.length === 0);
-      retryNg.textContent = `「まだ」だけもう一度（${fc.ngCards.length}枚）`;
-    }
+  if (isOk) {
+    goNextFlashcard();
+    return;
   }
+
+  // 「× まだ（復習）」時は裏面を自動展開して一時停止
+  fc.pausedForReview = true;
+  revealFlashcard();
+
+  const statEl = document.getElementById('fc-word-stat');
+  if (statEl) statEl.textContent = formatStatShort(w.id);
+  const streakText = document.getElementById('fc-streak-text');
+  if (streakText) streakText.textContent = '';
+  const progFill = document.getElementById('fc-progress-fill');
+  if (progFill) progFill.style.width = `${((fc.index + 1) / fc.cards.length) * 100}%`;
+
+  const actions2 = document.getElementById('fc-actions-2');
+  const nextWrap = document.getElementById('fc-next-wrap');
+  const nextBtn = document.getElementById('btn-fc-next');
+  if (actions2) actions2.classList.add('hidden');
+  if (nextWrap) nextWrap.classList.remove('hidden');
+  if (nextBtn) nextBtn.textContent = (fc.index + 1 >= fc.cards.length) ? '結果を見る' : '次のカードへ';
 }
 
 /* =========================================================

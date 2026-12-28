@@ -48,6 +48,7 @@ function bindEvents() {
   on('btn-level-all', 'click', () => { settings.levelKey = 'all'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
   on('btn-level-due', 'click', () => { settings.levelKey = 'due'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
   on('btn-level-review', 'click', () => { settings.levelKey = 'review'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+  on('btn-level-acquired', 'click', () => { settings.levelKey = 'acquired'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
   on('btn-level-bookmark', 'click', () => { settings.levelKey = 'bookmark'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
 
   on('input-range-start', 'input', (e) => { settings.rangeStart = e.target.value; storageSet(KEYS.SETTINGS, settings); renderHome(); });
@@ -78,6 +79,7 @@ function bindEvents() {
       if (extraFn) extraFn();
     });
   };
+  bindToggle('toggle-home-exclude-acquired', 'excludeAcquired', renderHome);
   bindToggle('toggle-home-exclude-mastered', 'excludeMastered', renderHome);
   bindToggle('toggle-home-autospeak', 'autoSpeak');
   bindToggle('toggle-home-sound', 'soundOn', syncQuizTopToggles);
@@ -225,6 +227,7 @@ function bindEvents() {
   });
   on('btn-fc-ng', 'click', () => handleFlashcardAnswer(false));
   on('btn-fc-ok', 'click', () => handleFlashcardAnswer(true));
+  on('btn-fc-next', 'click', goNextFlashcard);
   on('btn-fc-bookmark', 'click', () => {
     if (!fc) return;
     const id = fc.cards[fc.index].id;
@@ -340,7 +343,7 @@ function bindEvents() {
         if (quiz.answered || (settings.memoryMode && quiz.memoryHidden)) return;
         const idx = Number(e.key) - 1;
         if (quiz.currentChoices[idx]) handleAnswer(quiz.currentChoices[idx].id, false);
-      } else if ((e.key === 'Enter' || e.key === ' ') && quiz.answered && !settings.smartMode) {
+      } else if ((e.key === 'Enter' || e.key === ' ') && quiz.answered && !smartTimer) {
         e.preventDefault();
         goNextQuestion();
       }
@@ -350,6 +353,13 @@ function bindEvents() {
     const fcView = document.getElementById('view-flashcard');
     const fcPlay = document.getElementById('fc-play-area');
     if (fc && fcView && fcView.classList.contains('active') && fcPlay && !fcPlay.classList.contains('hidden')) {
+      if (fc.pausedForReview) {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          goNextFlashcard();
+        }
+        return;
+      }
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         revealFlashcard();
