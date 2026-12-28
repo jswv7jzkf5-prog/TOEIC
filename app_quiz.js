@@ -697,24 +697,68 @@ function goNextQuestion() {
   }
 }
 
+function getResultCategory(r) {
+  if (r.status !== 'correct') return 'wrong';
+  if (typeof r.responseMs === 'number' && r.responseMs > getInstantThresholdMs()) {
+    return 'slow';
+  }
+  return 'instant';
+}
+
 function renderResultItems() {
   const listEl = document.getElementById('result-items-list');
   if (!listEl || !quiz) return;
-  listEl.innerHTML = quiz.results.map(r => {
+
+  const thresholdSec = Number(settings.instantThresholdSec) || 3;
+  const groups = { wrong: [], slow: [], instant: [] };
+
+  quiz.results.forEach((r, idx) => {
+    const cat = getResultCategory(r);
+    groups[cat].push({ item: r, idx });
+  });
+
+  // 遅め正解は時間がかかった順（悩んだ順）に並べる
+  groups.slow.sort((a, b) => (b.item.responseMs || 0) - (a.item.responseMs || 0));
+
+  const summaryHtml = `
+    <div class="result-summary-row">
+      <span class="result-summary-pill is-wrong">× 間違い・パス ${groups.wrong.length}</span>
+      <span class="result-summary-pill is-slow">△ ${thresholdSec}秒超え正解 ${groups.slow.length}</span>
+      <span class="result-summary-pill is-instant">○ 即答正解 ${groups.instant.length}</span>
+    </div>
+  `;
+
+  const groupMeta = [
+    { key: 'wrong',   title: '× 間違えた・パスした問題', cls: 'is-wrong' },
+    { key: 'slow',    title: `△ 即答時間（${thresholdSec}秒）を過ぎて正解`, cls: 'is-slow' },
+    { key: 'instant', title: `○ 即答で正解（${thresholdSec}秒以内）`, cls: 'is-instant' }
+  ];
+
+  const renderCard = (r, cat, cls) => {
     const w = r.word;
-    const symbol = r.status === 'correct' ? '○' : (r.status === 'pass' ? '—' : '×');
+    const symbol = cat === 'wrong' ? (r.status === 'pass' ? '—' : '×') : (cat === 'slow' ? '△' : '○');
+    const secTxt = typeof r.responseMs === 'number' ? formatResponseSec(r.responseMs) : '';
+    const statusLabel = cat === 'wrong'
+      ? (r.status === 'pass' ? 'パス' : '不正解')
+      : (cat === 'slow' ? '遅め正解' : '即答');
+    const badgeText = secTxt ? `${statusLabel} ${secTxt}` : statusLabel;
+
     const isRev = reviewIds.includes(w.id);
     const isBm = bookmarkedIds.includes(w.id);
     const isMas = masteredIds.includes(w.id);
-    return `<div class="result-item-card">
+
+    return `<div class="result-item-card ${cls}">
       <div class="result-item-top">
-        <div>
+        <div class="result-item-main">
           <div class="cr-word">
-            <span style="margin-right:6px;">${symbol}</span>${escapeHtml(w.word)}<span class="cr-pos">${escapeHtml(w.pos)}</span>
+            <span class="res-symbol ${cls}">${symbol}</span>
+            <span class="res-word-text ${cls}">${escapeHtml(w.word)}</span>
+            <span class="cr-pos">${escapeHtml(w.pos)}</span>
+            <span class="res-status-badge ${cls}">${badgeText}</span>
           </div>
-          <div class="cr-meaning">${escapeHtml(w.meaning)}（累計 ${formatStatShort(w.id)}${typeof r.responseMs === 'number' ? (r.status === 'correct' && r.responseMs > getInstantThresholdMs() ? `・遅め ${formatResponseSec(r.responseMs)}` : `・${formatResponseSec(r.responseMs)}`) : ''}）</div>
+          <div class="cr-meaning">${escapeHtml(w.meaning)}（累計 ${formatStatShort(w.id)}）</div>
         </div>
-        <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(w.word)}" aria-label="発音" style="width:32px;height:32px;">
+        <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(w.word)}" aria-label="発音" style="width:32px;height:32px;flex-shrink:0;">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
         </button>
       </div>
@@ -724,7 +768,17 @@ function renderResultItems() {
         <button type="button" class="btn-sm${isMas ? ' active-flag' : ''}" data-res-flag="mastered" data-id="${w.id}">${isMas ? '✓ 覚えた' : '覚えた'}</button>
       </div>
     </div>`;
-  }).join('');
+  };
+
+  let bodyHtml = '';
+  groupMeta.forEach(g => {
+    const arr = groups[g.key];
+    if (arr.length === 0) return;
+    bodyHtml += `<div class="result-group-header ${g.cls}">${g.title}（${arr.length}問）</div>`;
+    bodyHtml += arr.map(x => renderCard(x.item, g.key, g.cls)).join('');
+  });
+
+  listEl.innerHTML = summaryHtml + bodyHtml;
 }
 
 function finishQuiz() {
@@ -752,6 +806,7 @@ function finishQuiz() {
   const rateEl = document.getElementById('result-rate');
   const durEl = document.getElementById('result-duration');
   const wrongBtn = document.getElementById('btn-result-review-wrong');
+  const wrongSlowBtn = document.getElementById('btn-result-review-wrong-slow');
 
   if (lbl) lbl.textContent = quiz.label;
   if (score) score.textContent = `${quiz.correctCount} / ${total}`;
@@ -759,9 +814,22 @@ function finishQuiz() {
   if (durEl) durEl.textContent = `所要時間 ${formatDuration(durationSec)}`;
 
   const wrongWords = quiz.results.filter(r => r.status !== 'correct').map(r => r.word);
+  const slowWords = quiz.results.filter(r => getResultCategory(r) === 'slow').map(r => r.word);
+
   if (wrongBtn) {
     wrongBtn.classList.toggle('hidden', wrongWords.length === 0);
     wrongBtn.textContent = `このセットの間違いだけ復習（${wrongWords.length}語）`;
+  }
+
+  if (wrongSlowBtn) {
+    wrongSlowBtn.classList.toggle('hidden', slowWords.length === 0);
+    if (slowWords.length > 0) {
+      if (wrongWords.length > 0) {
+        wrongSlowBtn.textContent = `間違い＋遅め正解をまとめて復習（${wrongWords.length + slowWords.length}語）`;
+      } else {
+        wrongSlowBtn.textContent = `このセットの遅め正解だけ復習（${slowWords.length}語）`;
+      }
+    }
   }
 
   renderResultItems();

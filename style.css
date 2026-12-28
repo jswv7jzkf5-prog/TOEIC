@@ -1709,3 +1709,160 @@ input:focus, select:focus, textarea:focus {
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* =========================================
+   結果画面：カテゴリ別ソート＆色分け・遅め復習ボタン
+   ========================================= */
+.btn-warn {
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background-color: var(--warn-bg);
+  color: var(--warn);
+  border: 2px solid var(--warn);
+  font-size: 15px;
+  font-weight: 800;
+  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.btn-warn:active:not(:disabled) {
+  opacity: 0.85;
+}
+
+.result-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.result-summary-pill {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid transparent;
+}
+
+.result-group-header {
+  font-size: 12px;
+  font-weight: 800;
+  margin: 10px 0 2px;
+  padding: 5px 9px;
+  border-radius: 6px;
+}
+
+.result-item-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.result-item-card.is-wrong,
+.result-item-card.is-slow,
+.result-item-card.is-instant {
+  border-left-width: 4px;
+  border-left-style: solid;
+}
+
+.res-symbol {
+  font-weight: 900;
+  margin-right: 4px;
+}
+
+.res-word-text {
+  font-weight: 800;
+}
+
+.res-status-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 99px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+/* 間違い・パス（赤系） */
+.result-summary-pill.is-wrong,
+.result-group-header.is-wrong,
+.res-status-badge.is-wrong {
+  color: var(--wrong);
+  background: var(--wrong-bg);
+}
+
+.result-item-card.is-wrong {
+  border-left-color: var(--wrong-border);
+  background: var(--wrong-bg);
+}
+
+.res-symbol.is-wrong,
+.res-word-text.is-wrong {
+  color: var(--wrong);
+}
+
+/* 即答時間オーバー正解（オレンジ系） */
+.result-summary-pill.is-slow,
+.result-group-header.is-slow,
+.res-status-badge.is-slow {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.result-item-card.is-slow {
+  border-left-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.res-symbol.is-slow,
+.res-word-text.is-slow {
+  color: var(--warn);
+}
+
+/* 即答正解（緑系） */
+.result-summary-pill.is-instant,
+.result-group-header.is-instant,
+.res-status-badge.is-instant {
+  color: var(--correct);
+  background: var(--correct-bg);
+}
+
+.result-item-card.is-instant {
+  border-left-color: var(--correct-border);
+  background: var(--correct-bg);
+}
+
+.res-symbol.is-instant,
+.res-word-text.is-instant {
+  color: var(--correct);
+}
+
+/* 高コントラスト・モノクロ表示対策 */
+[data-contrast="high"] .result-item-card.is-wrong {
+  background: var(--surface);
+  border-left-width: 6px;
+}
+
+[data-contrast="high"] .res-symbol.is-wrong,
+[data-contrast="high"] .res-word-text.is-wrong {
+  color: var(--text);
+}
+
+[data-contrast="high"] .result-item-card.is-slow {
+  background: var(--surface);
+  border-left-style: dashed;
+  border-left-width: 5px;
+}
+
+[data-contrast="high"] .result-item-card.is-instant {
+  background: var(--surface);
+}
+
+[data-contrast="high"] .result-summary-pill,
+[data-contrast="high"] .res-status-badge {
+  border-color: currentColor;
+}

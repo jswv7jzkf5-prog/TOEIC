@@ -401,6 +401,17 @@ function bindEvents() {
     const wrongWords = quiz.results.filter(r => r.status !== 'correct').map(r => r.word);
     if (wrongWords.length > 0) startQuiz(wrongWords, '間違い復習', true);
   });
+  on('btn-result-review-wrong-slow', 'click', () => {
+    if (!quiz) return;
+    const targetWords = quiz.results
+      .filter(r => getResultCategory(r) !== 'instant')
+      .map(r => r.word);
+    if (targetWords.length > 0) {
+      const hasWrong = quiz.results.some(r => r.status !== 'correct');
+      const label = hasWrong ? '間違い＋遅め復習' : '遅め正解復習';
+      startQuiz(targetWords, label, true);
+    }
+  });
   on('btn-result-retry', 'click', () => startQuiz());
   on('btn-result-home', 'click', () => { renderHome(); showView('view-home'); });
 
