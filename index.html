@@ -38,6 +38,10 @@
       --warn: #9c5b0b;
       --warn-bg: #fef4e4;
       --star: #c48400;
+      --cal-0: #eef0f4;
+      --cal-1: #c5dce8;
+      --cal-2: #76a9c4;
+      --cal-3: #2c5b75;
       --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
       --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.1);
       --radius-sm: 8px;
@@ -45,7 +49,7 @@
       --radius-lg: 16px;
       --header-h: 54px;
       --nav-h: 60px;
-      --startbar-h: 72px;
+      --startbar-h: 112px;
     }
 
     [data-theme="dark"] {
@@ -73,6 +77,10 @@
       --warn: #eab052;
       --warn-bg: #2d2313;
       --star: #f0b840;
+      --cal-0: #232732;
+      --cal-1: #1f3947;
+      --cal-2: #396b85;
+      --cal-3: #62a3c7;
       --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
       --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.45);
     }
@@ -101,6 +109,10 @@
       --pass-bg: #f0f0f0;
       --pass-border: #000000;
       --star: #000000;
+      --cal-0: #f0f0f0;
+      --cal-1: #bbbbbb;
+      --cal-2: #666666;
+      --cal-3: #000000;
     }
 
     [data-theme="dark"][data-contrast="high"] {
@@ -126,6 +138,10 @@
       --pass-bg: #1a1a1a;
       --pass-border: #ffffff;
       --star: #ffffff;
+      --cal-0: #1a1a1a;
+      --cal-1: #555555;
+      --cal-2: #aaaaaa;
+      --cal-3: #ffffff;
     }
 
     /* =========================================
@@ -266,14 +282,14 @@
     }
 
     #view-home {
-      padding-bottom: calc(var(--startbar-h) + var(--nav-h) + env(safe-area-inset-bottom, 0px) + 28px);
+      padding-bottom: calc(var(--startbar-h) + var(--nav-h) + env(safe-area-inset-bottom, 0px) + 32px);
     }
 
     #view-history, #view-vocab {
       padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 24px);
     }
 
-    #view-quiz, #view-result {
+    #view-quiz, #view-result, #view-flashcard, #view-audio {
       padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
     }
 
@@ -470,23 +486,17 @@
 
     .special-level-grid {
       display: grid;
-      grid-template-columns: 1fr;
-      gap: 7px;
-    }
-
-    .special-level-subrow {
-      display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 7px;
     }
 
     .wide-select-btn {
       width: 100%;
-      padding: 10px 12px;
+      padding: 10px 8px;
       border-radius: var(--radius-sm);
       background: var(--surface-2);
       border: 1.5px solid var(--border);
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       text-align: center;
       display: flex;
@@ -621,7 +631,7 @@
       transform: translateX(18px);
     }
 
-    /* ボタン共通 */
+    /* 固定スタートバー（4択開始＋フラッシュカード/聞き流し） */
     .fixed-start-bar {
       position: fixed;
       left: 0;
@@ -630,7 +640,7 @@
       z-index: 25;
       background: var(--surface);
       border-top: 1px solid var(--border);
-      padding: 10px 14px;
+      padding: 8px 14px 10px;
       display: flex;
       justify-content: center;
     }
@@ -638,11 +648,34 @@
     .fixed-start-inner {
       width: 100%;
       max-width: 612px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .start-sub-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .btn-sub-mode {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1.5px solid var(--border-strong);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
     }
 
     .btn-primary {
       width: 100%;
-      padding: 13px 16px;
+      padding: 12px 16px;
       border-radius: var(--radius-md);
       background-color: var(--accent);
       color: var(--accent-text);
@@ -711,6 +744,13 @@
       background: var(--accent-soft);
       color: var(--accent);
       border-color: var(--accent);
+    }
+
+    .home-debug-line {
+      text-align: center;
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 6px;
     }
 
     /* ボトムナビ */
@@ -938,7 +978,7 @@
       flex-shrink: 0;
     }
 
-    /* 色だけに頼らない正誤スタイル（太枠線・二重線・破線・記号） */
+    /* 色だけに頼らない正誤スタイル */
     .choice-btn.is-correct {
       background: var(--correct-bg);
       border: 3px double var(--correct-border);
@@ -1136,6 +1176,216 @@
     }
 
     /* =========================================
+       高速フラッシュカード画面
+       ========================================= */
+    .fc-card {
+      background: var(--surface);
+      border: 2px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 22px 16px;
+      min-height: 250px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      text-align: center;
+      margin-bottom: 12px;
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+    }
+
+    .fc-word {
+      font-size: 30px;
+      font-weight: 900;
+      margin: 10px 0 6px;
+      word-break: break-word;
+    }
+
+    .fc-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 700;
+      margin-top: 14px;
+    }
+
+    .fc-back {
+      width: 100%;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1.5px dashed var(--border-strong);
+      text-align: left;
+    }
+
+    .fc-meaning {
+      font-size: 18px;
+      font-weight: 800;
+      margin-bottom: 8px;
+      text-align: center;
+    }
+
+    .fc-actions-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .fc-btn-ng {
+      padding: 15px 12px;
+      border-radius: var(--radius-md);
+      background: var(--wrong-bg);
+      color: var(--wrong);
+      border: 2.5px dashed var(--wrong-border);
+      font-size: 15px;
+      font-weight: 900;
+    }
+
+    .fc-btn-ok {
+      padding: 15px 12px;
+      border-radius: var(--radius-md);
+      background: var(--correct-bg);
+      color: var(--correct);
+      border: 3px double var(--correct-border);
+      font-size: 15px;
+      font-weight: 900;
+    }
+
+    /* =========================================
+       聞き流しモード画面
+       ========================================= */
+    .audio-card {
+      background: var(--surface);
+      border: 1.5px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 20px 16px;
+      text-align: center;
+      margin-bottom: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .audio-step-badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 800;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      margin-bottom: 8px;
+    }
+
+    .audio-word {
+      font-size: 28px;
+      font-weight: 900;
+      margin: 4px 0;
+      word-break: break-word;
+    }
+
+    .audio-meaning {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+      margin: 8px 0 12px;
+    }
+
+    .audio-controls {
+      display: grid;
+      grid-template-columns: 1fr 1.6fr 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .audio-ctrl-btn {
+      padding: 13px 10px;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1.5px solid var(--border-strong);
+      font-size: 14px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .audio-ctrl-btn.play-main {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: var(--accent);
+      font-size: 15px;
+    }
+
+    /* =========================================
+       学習カレンダー & 履歴
+       ========================================= */
+    .study-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .study-stat-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 9px 6px;
+      text-align: center;
+    }
+
+    .study-stat-val {
+      font-size: 18px;
+      font-weight: 900;
+      color: var(--accent);
+      line-height: 1.2;
+    }
+
+    .study-stat-lbl {
+      font-size: 11px;
+      color: var(--text-sub);
+      font-weight: 700;
+      margin-top: 2px;
+    }
+
+    .calendar-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+
+    .cal-cell {
+      aspect-ratio: 1 / 1;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-sub);
+    }
+
+    .cal-cell.lv-0 { background: var(--cal-0); }
+    .cal-cell.lv-1 { background: var(--cal-1); color: var(--text); }
+    .cal-cell.lv-2 { background: var(--cal-2); color: #ffffff; }
+    .cal-cell.lv-3 { background: var(--cal-3); color: var(--accent-text); }
+
+    .cal-cell.is-today {
+      outline: 2.5px solid var(--text);
+      outline-offset: -1px;
+    }
+
+    .cal-detail {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-sub);
+      text-align: center;
+      min-height: 18px;
+    }
+
+    /* =========================================
        結果・履歴・単語帳
        ========================================= */
     .result-hero {
@@ -1287,6 +1537,13 @@
       margin-top: 8px;
       gap: 8px;
       flex-wrap: wrap;
+    }
+
+    .debug-card {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--text-sub);
+      line-height: 1.6;
     }
 
     .history-item {
@@ -1458,16 +1715,18 @@
               <span>全単語（ミックス）</span>
               <span class="sub" id="label-all-count">0語</span>
             </button>
-            <div class="special-level-subrow">
-              <button type="button" class="wide-select-btn" id="btn-level-review">
-                <span>間違えた単語だけ復習</span>
-                <span class="sub" id="label-review-count">0語</span>
-              </button>
-              <button type="button" class="wide-select-btn" id="btn-level-bookmark">
-                <span>★ブックマークだけ出題</span>
-                <span class="sub" id="label-bookmark-count">0語</span>
-              </button>
-            </div>
+            <button type="button" class="wide-select-btn" id="btn-level-due">
+              <span>今日の復習（期限切れ）</span>
+              <span class="sub" id="label-due-count">0語</span>
+            </button>
+            <button type="button" class="wide-select-btn" id="btn-level-review">
+              <span>間違えた単語だけ復習</span>
+              <span class="sub" id="label-review-count">0語</span>
+            </button>
+            <button type="button" class="wide-select-btn" id="btn-level-bookmark">
+              <span>★ブックマークだけ出題</span>
+              <span class="sub" id="label-bookmark-count">0語</span>
+            </button>
           </div>
         </div>
 
@@ -1621,11 +1880,17 @@
           </label>
         </div>
       </section>
+
+      <div class="home-debug-line" id="home-debug-line">読込済：0語（0ファイル）</div>
     </main>
 
     <!-- 固定スタートバー -->
     <div class="fixed-start-bar" id="fixed-start-bar">
       <div class="fixed-start-inner">
+        <div class="start-sub-row">
+          <button type="button" class="btn-sub-mode" id="btn-start-flashcard">フラッシュカード</button>
+          <button type="button" class="btn-sub-mode" id="btn-start-audio">聞き流し</button>
+        </div>
         <button type="button" class="btn-primary" id="btn-start-quiz">クイズを開始</button>
       </div>
     </div>
@@ -1669,7 +1934,7 @@
         </button>
       </section>
 
-      <!-- 4択エリア（暗記モード開閉バー・バナーはここで完結） -->
+      <!-- 4択エリア -->
       <section class="choices-container" id="choices-container">
         <button type="button" class="memory-toggle-bar hidden" id="btn-memory-bar"></button>
         <div class="choices-inner">
@@ -1735,6 +2000,168 @@
       </section>
     </main>
 
+    <!-- ==================== 高速フラッシュカード画面 ==================== -->
+    <main id="view-flashcard" class="view">
+      <div class="quiz-topbar">
+        <button type="button" class="icon-btn" id="btn-fc-back" aria-label="ホームへ戻る">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+
+        <div class="quiz-progress-wrap">
+          <div class="quiz-meta-row">
+            <span id="fc-progress-text">1 / 10</span>
+            <span id="fc-streak-text"></span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="fc-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="quiz-toggles">
+          <button type="button" class="icon-btn" id="btn-fc-sound" title="効果音" aria-label="効果音切替"></button>
+        </div>
+      </div>
+
+      <div id="fc-play-area">
+        <div class="fc-card" id="fc-card">
+          <div style="width:100%;">
+            <div class="quiz-badges">
+              <span class="pill" id="fc-word-id">No.1</span>
+              <span class="pill" id="fc-word-stat">初出題</span>
+            </div>
+            <div class="fc-word" id="fc-word-text"></div>
+            <button type="button" class="speak-pill-btn" id="btn-fc-speak">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              発音を聞く
+            </button>
+          </div>
+
+          <div class="fc-hint" id="fc-tap-hint">タップして意味を表示</div>
+
+          <div class="fc-back hidden" id="fc-back">
+            <div class="fc-meaning">
+              <span id="fc-meaning-text"></span>
+              <span class="cr-pos" id="fc-pos-text"></span>
+            </div>
+            <div class="example-box" id="fc-ex-box" style="margin-bottom:8px;">
+              <div class="example-en">
+                <span id="fc-example-en"></span>
+                <button type="button" class="icon-btn" id="btn-fc-speak-ex" aria-label="例文を読み上げ" style="width:30px;height:30px;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                </button>
+              </div>
+              <div class="example-ja" id="fc-example-ja"></div>
+            </div>
+            <div class="vocab-note-pill hidden" id="fc-note-view"></div>
+          </div>
+        </div>
+
+        <div class="fc-actions-2">
+          <button type="button" class="fc-btn-ng" id="btn-fc-ng">× まだ（復習）</button>
+          <button type="button" class="fc-btn-ok" id="btn-fc-ok">○ 覚えた（OK）</button>
+        </div>
+
+        <div class="quick-actions-row" style="justify-content:center;">
+          <button type="button" class="btn-sm" id="btn-fc-bookmark">☆ ブックマーク</button>
+          <button type="button" class="btn-sm" id="btn-fc-mastered">✓ 完全除外（覚えた）</button>
+        </div>
+      </div>
+
+      <!-- 完了サマリー -->
+      <section class="card result-hero hidden" id="fc-done-area">
+        <div class="section-label" style="justify-content:center;">フラッシュカード完了</div>
+        <div class="result-score" id="fc-done-score">OK 0 / まだ 0</div>
+        <div class="result-actions" style="margin-top:16px;">
+          <button type="button" class="btn-primary hidden" id="btn-fc-retry-ng">「まだ」だけもう一度</button>
+          <button type="button" class="btn-secondary" id="btn-fc-home">ホームへ戻る</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== 聞き流しモード画面 ==================== -->
+    <main id="view-audio" class="view">
+      <div class="quiz-topbar">
+        <button type="button" class="icon-btn" id="btn-audio-back" aria-label="ホームへ戻る">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="quiz-progress-wrap">
+          <div class="quiz-meta-row">
+            <span id="audio-progress-text">1 / 100</span>
+            <span id="audio-label-text">聞き流し</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="audio-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <section class="audio-card">
+        <div class="audio-step-badge" id="audio-step-badge">待機中</div>
+        <div class="quiz-badges">
+          <span class="pill" id="audio-word-id">No.1</span>
+          <span class="pill" id="audio-word-pos"></span>
+        </div>
+        <div class="audio-word" id="audio-word-text"></div>
+        <div class="audio-meaning" id="audio-meaning-text"></div>
+        <div class="example-box" id="audio-ex-box" style="text-align:left;margin-bottom:0;">
+          <div class="example-en" id="audio-example-en"></div>
+          <div class="example-ja" id="audio-example-ja"></div>
+        </div>
+      </section>
+
+      <div class="audio-controls">
+        <button type="button" class="audio-ctrl-btn" id="btn-audio-prev">◀ 前へ</button>
+        <button type="button" class="audio-ctrl-btn play-main" id="btn-audio-play">▶ 再生</button>
+        <button type="button" class="audio-ctrl-btn" id="btn-audio-next">次へ ▶</button>
+      </div>
+
+      <div class="quick-actions-row" style="justify-content:center;">
+        <button type="button" class="btn-sm" id="btn-audio-bm">☆ ブックマーク</button>
+        <button type="button" class="btn-sm" id="btn-audio-rev">復習に入れる</button>
+        <button type="button" class="btn-sm" id="btn-audio-mas">覚えた（除外）</button>
+      </div>
+
+      <section class="card">
+        <div class="section-label">聞き流し設定</div>
+        <div class="setting-row">
+          <div class="setting-label">日本語の意味も読み上げ</div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-audio-ja">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">英語例文も読み上げ</div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-audio-ex">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">シャッフル</div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-audio-shuffle">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">リピート（ループ）</div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-audio-loop">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">待機間隔</div>
+          <div class="chip-row" id="audio-gap-row">
+            <button type="button" class="chip" data-gap="500">0.5秒</button>
+            <button type="button" class="chip" data-gap="1000">1.0秒</button>
+            <button type="button" class="chip" data-gap="2000">2.0秒</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
     <!-- ==================== 結果画面 ==================== -->
     <main id="view-result" class="view">
       <section class="card result-hero">
@@ -1760,6 +2187,27 @@
 
     <!-- ==================== 履歴・バックアップ画面 ==================== -->
     <main id="view-history" class="view">
+      <!-- 今日の回答数 & 学習カレンダー -->
+      <section class="card">
+        <div class="section-label">学習記録（直近28日間）</div>
+        <div class="study-summary-grid">
+          <div class="study-stat-box">
+            <div class="study-stat-val" id="stat-today-count">0問</div>
+            <div class="study-stat-lbl">今日</div>
+          </div>
+          <div class="study-stat-box">
+            <div class="study-stat-val" id="stat-streak-days">0日</div>
+            <div class="study-stat-lbl">連続学習</div>
+          </div>
+          <div class="study-stat-box">
+            <div class="study-stat-val" id="stat-total-answers">0問</div>
+            <div class="study-stat-lbl">累計回答</div>
+          </div>
+        </div>
+        <div class="calendar-grid" id="study-calendar-grid"></div>
+        <div class="cal-detail" id="study-calendar-detail">マスをタップすると日別の回答数を表示</div>
+      </section>
+
       <section class="card">
         <div class="section-label">データバックアップ（JSON）</div>
         <div class="vocab-toolbar">
@@ -1817,6 +2265,12 @@
       </div>
       <div id="vocab-list"></div>
       <button type="button" class="btn-secondary hidden" id="btn-vocab-more">さらに表示</button>
+
+      <!-- 読み込みファイル確認表示（デバッグ用） -->
+      <section class="card debug-card" id="vocab-debug-card">
+        <div class="section-label" style="margin-bottom:6px;">データ読み込み状況</div>
+        <div id="vocab-debug-body"></div>
+      </section>
     </main>
 
     <!-- ボトムナビ -->
@@ -1857,7 +2311,7 @@
     <div class="modal-dialog">
       <h2 class="modal-title">JSONバックアップ復元</h2>
       <p style="font-size:12px;color:var(--text-sub);margin:0 0 10px;">
-        書き出したバックアップファイル（<code>.json</code>）を選択してください。現在の履歴・成績・設定・メモ・カスタム単語は上書きされます。
+        書き出したバックアップファイル（<code>.json</code>）を選択してください。現在の履歴・成績・設定・メモ・カスタム単語・日別記録は上書きされます。
       </p>
       <div class="form-group">
         <input type="file" id="backup-file-input" accept=".json,application/json">
@@ -1986,12 +2440,13 @@
         MASTERED: 'toeic_mastered_v2',
         NOTES: 'toeic_notes_v2',
         HISTORY: 'toeic_history_v2',
-        SESSION: 'toeic_session_v2'
+        SESSION: 'toeic_session_v2',
+        DAILY_LOG: 'toeic_daily_log_v2'
       };
 
       const DEFAULT_SETTINGS = {
         mode: 'level',          // 'level' | 'range'
-        levelKey: 'all',        // '0','1'... | 'all' | 'review' | 'bookmark'
+        levelKey: 'all',        // '0','1'... | 'all' | 'due' | 'review' | 'bookmark'
         rangeStart: 1,
         rangeEnd: 100,
         posFilter: 'all',       // 'all' | 'verb' | 'noun' | 'adj' | 'other'
@@ -2006,7 +2461,171 @@
         smartDelay: 500,        // 300 | 500 | 800 | 1200
         memoryMode: false,
         highContrast: false,
-        theme: 'light'
+        theme: 'light',
+        // 聞き流し設定
+        audioJa: true,
+        audioEx: false,
+        audioShuffle: false,
+        audioLoop: true,
+        audioGap: 1000          // 500 | 1000 | 2000
+      };
+
+      // 例文穴埋め用：不規則動詞・不規則変化テーブル（110語以上）
+      const IRREGULAR_FORMS = {
+        arise: ['arose', 'arisen', 'arising'],
+        awake: ['awoke', 'awoken', 'awaked', 'awaking'],
+        be: ['am', 'is', 'are', 'was', 'were', 'been', 'being'],
+        bear: ['bore', 'borne', 'born', 'bearing'],
+        beat: ['beat', 'beaten', 'beating'],
+        become: ['became', 'become', 'becoming'],
+        begin: ['began', 'begun', 'beginning'],
+        bend: ['bent', 'bending'],
+        bet: ['bet', 'betted', 'betting'],
+        bid: ['bid', 'bade', 'bidden', 'bidding'],
+        bind: ['bound', 'binding'],
+        bite: ['bit', 'bitten', 'biting'],
+        bleed: ['bled', 'bleeding'],
+        blow: ['blew', 'blown', 'blowing'],
+        break: ['broke', 'broken', 'breaking'],
+        breed: ['bred', 'breeding'],
+        bring: ['brought', 'bringing'],
+        build: ['built', 'building'],
+        burn: ['burnt', 'burned', 'burning'],
+        burst: ['burst', 'bursting'],
+        buy: ['bought', 'buying'],
+        cast: ['cast', 'casting'],
+        catch: ['caught', 'catching'],
+        choose: ['chose', 'chosen', 'choosing'],
+        cling: ['clung', 'clinging'],
+        come: ['came', 'come', 'coming'],
+        cost: ['cost', 'costing'],
+        creep: ['crept', 'creeping'],
+        cut: ['cut', 'cutting'],
+        deal: ['dealt', 'dealing'],
+        dig: ['dug', 'digging'],
+        do: ['does', 'did', 'done', 'doing'],
+        draw: ['drew', 'drawn', 'drawing'],
+        dream: ['dreamt', 'dreamed', 'dreaming'],
+        drink: ['drank', 'drunk', 'drinking'],
+        drive: ['drove', 'driven', 'driving'],
+        eat: ['ate', 'eaten', 'eating'],
+        fall: ['fell', 'fallen', 'falling'],
+        feed: ['fed', 'feeding'],
+        feel: ['felt', 'feeling'],
+        fight: ['fought', 'fighting'],
+        find: ['found', 'finding'],
+        flee: ['fled', 'fleeing'],
+        fling: ['flung', 'flinging'],
+        fly: ['flew', 'flown', 'flying', 'flies'],
+        forbid: ['forbade', 'forbidden', 'forbidding'],
+        forecast: ['forecast', 'forecasted', 'forecasting'],
+        forget: ['forgot', 'forgotten', 'forgetting'],
+        forgive: ['forgave', 'forgiven', 'forgiving'],
+        freeze: ['froze', 'frozen', 'freezing'],
+        get: ['got', 'gotten', 'getting'],
+        give: ['gave', 'given', 'giving'],
+        go: ['goes', 'went', 'gone', 'going'],
+        grind: ['ground', 'grinding'],
+        grow: ['grew', 'grown', 'growing'],
+        hang: ['hung', 'hanged', 'hanging'],
+        have: ['has', 'had', 'having'],
+        hear: ['heard', 'hearing'],
+        hide: ['hid', 'hidden', 'hiding'],
+        hit: ['hit', 'hitting'],
+        hold: ['held', 'holding'],
+        hurt: ['hurt', 'hurting'],
+        keep: ['kept', 'keeping'],
+        kneel: ['knelt', 'kneeled', 'kneeling'],
+        knit: ['knit', 'knitted', 'knitting'],
+        know: ['knew', 'known', 'knowing'],
+        lay: ['laid', 'laying'],
+        lead: ['led', 'leading'],
+        lean: ['leant', 'leaned', 'leaning'],
+        leap: ['leapt', 'leaped', 'leaping'],
+        learn: ['learnt', 'learned', 'learning'],
+        leave: ['left', 'leaving'],
+        lend: ['lent', 'lending'],
+        let: ['let', 'letting'],
+        lie: ['lay', 'lain', 'lied', 'lying'],
+        light: ['lit', 'lighted', 'lighting'],
+        lose: ['lost', 'losing'],
+        make: ['made', 'making'],
+        mean: ['meant', 'meaning'],
+        meet: ['met', 'meeting'],
+        mislead: ['misled', 'misleading'],
+        misunderstand: ['misunderstood', 'misunderstanding'],
+        overcome: ['overcame', 'overcome', 'overcoming'],
+        overtake: ['overtook', 'overtaken', 'overtaking'],
+        pay: ['paid', 'paying'],
+        prove: ['proved', 'proven', 'proving'],
+        put: ['put', 'putting'],
+        quit: ['quit', 'quitted', 'quitting'],
+        read: ['read', 'reading'],
+        rid: ['rid', 'ridded', 'ridding'],
+        ride: ['rode', 'ridden', 'riding'],
+        ring: ['rang', 'rung', 'ringing'],
+        rise: ['rose', 'risen', 'rising'],
+        run: ['ran', 'run', 'running'],
+        say: ['said', 'saying'],
+        see: ['saw', 'seen', 'seeing'],
+        seek: ['sought', 'seeking'],
+        sell: ['sold', 'selling'],
+        send: ['sent', 'sending'],
+        set: ['set', 'setting'],
+        shake: ['shook', 'shaken', 'shaking'],
+        shed: ['shed', 'shedding'],
+        shine: ['shone', 'shined', 'shining'],
+        shoot: ['shot', 'shooting'],
+        show: ['showed', 'shown', 'showing'],
+        shrink: ['shrank', 'shrunk', 'shrinking'],
+        shut: ['shut', 'shutting'],
+        sing: ['sang', 'sung', 'singing'],
+        sink: ['sank', 'sunk', 'sinking'],
+        sit: ['sat', 'sitting'],
+        sleep: ['slept', 'sleeping'],
+        slide: ['slid', 'sliding'],
+        speak: ['spoke', 'spoken', 'speaking'],
+        spend: ['spent', 'spending'],
+        spill: ['spilt', 'spilled', 'spilling'],
+        spin: ['spun', 'spinning'],
+        split: ['split', 'splitting'],
+        spoil: ['spoilt', 'spoiled', 'spoiling'],
+        spread: ['spread', 'spreading'],
+        spring: ['sprang', 'sprung', 'springing'],
+        stand: ['stood', 'standing'],
+        steal: ['stole', 'stolen', 'stealing'],
+        stick: ['stuck', 'sticking'],
+        sting: ['stung', 'stinging'],
+        strike: ['struck', 'stricken', 'striking'],
+        string: ['strung', 'stringing'],
+        strive: ['strove', 'striven', 'strived', 'striving'],
+        swear: ['swore', 'sworn', 'swearing'],
+        sweep: ['swept', 'sweeping'],
+        swell: ['swelled', 'swollen', 'swelling'],
+        swim: ['swam', 'swum', 'swimming'],
+        swing: ['swung', 'swinging'],
+        take: ['took', 'taken', 'taking'],
+        teach: ['taught', 'teaching'],
+        tear: ['tore', 'torn', 'tearing'],
+        tell: ['told', 'telling'],
+        think: ['thought', 'thinking'],
+        throw: ['threw', 'thrown', 'throwing'],
+        thrust: ['thrust', 'thrusting'],
+        tread: ['trod', 'trodden', 'treading'],
+        undergo: ['undergoes', 'underwent', 'undergone', 'undergoing'],
+        underlie: ['underlay', 'underlain', 'underlying'],
+        understand: ['understood', 'understanding'],
+        undertake: ['undertook', 'undertaken', 'undertaking'],
+        wake: ['woke', 'woken', 'waked', 'waking'],
+        wear: ['wore', 'worn', 'wearing'],
+        weave: ['wove', 'woven', 'weaved', 'weaving'],
+        wed: ['wed', 'wedded', 'wedding'],
+        weep: ['wept', 'weeping'],
+        win: ['won', 'winning'],
+        wind: ['wound', 'winding'],
+        withdraw: ['withdrew', 'withdrawn', 'withdrawing'],
+        withstand: ['withstood', 'withstanding'],
+        write: ['wrote', 'written', 'writing']
       };
 
       /* =========================================================
@@ -2038,7 +2657,8 @@
          3. アプリ状態
          ========================================================= */
       let builtInWords = [];
-      let customWords = [];   // ユーザー追加・編集・CSV追加単語（分離管理）
+      let chunkCounts = [];   // 各チャンクファイルの読み込み語数
+      let customWords = [];   // ユーザー追加・編集・CSV追加単語
       let deletedIds = [];    // ユーザーが削除した内蔵単語ID
       let words = [];         // 結合・ソート済み全単語
 
@@ -2049,6 +2669,7 @@
       let masteredIds = [];   // number[]
       let notes = {};         // { [id]: string }
       let historyList = [];
+      let dailyLog = {};      // { "YYYY-MM-DD": number }
       let savedSession = null;
 
       let vocabState = {
@@ -2064,6 +2685,20 @@
 
       let quiz = null;
       let smartTimer = null;
+
+      // フラッシュカード状態
+      let fc = null;
+
+      // 聞き流しプレイヤー状態
+      let audioPlayer = {
+        list: [],
+        index: 0,
+        playing: false,
+        step: 'idle', // 'idle' | 'word' | 'meaning' | 'example'
+        timer: null,
+        token: 0,
+        label: '聞き流し'
+      };
 
       /* =========================================================
          4. 単語データ読み込み・結合（words_01.js 〜 words_07.js）
@@ -2086,14 +2721,20 @@
       function loadBuiltInChunks() {
         const chunks = Array.isArray(window.VOCAB_CHUNKS) ? window.VOCAB_CHUNKS : [];
         const map = new Map();
+        chunkCounts = [];
         chunks.forEach(chunk => {
           if (!Array.isArray(chunk)) return;
+          let validInChunk = 0;
           chunk.forEach(item => {
             const obj = rawToObj(item);
-            if (obj && !map.has(obj.id)) {
-              map.set(obj.id, obj);
+            if (obj) {
+              validInChunk++;
+              if (!map.has(obj.id)) {
+                map.set(obj.id, obj);
+              }
             }
           });
+          chunkCounts.push(validInChunk);
         });
         builtInWords = Array.from(map.values()).sort((a, b) => a.id - b.id);
       }
@@ -2144,6 +2785,9 @@
         const hs = storageGet(KEYS.HISTORY, []);
         historyList = Array.isArray(hs) ? hs : [];
 
+        const dl = storageGet(KEYS.DAILY_LOG, {});
+        dailyLog = (dl && typeof dl === 'object') ? dl : {};
+
         const sess = storageGet(KEYS.SESSION, null);
         savedSession = (sess && Array.isArray(sess.questionIds) && sess.questionIds.length > 0) ? sess : null;
 
@@ -2151,7 +2795,7 @@
       }
 
       /* =========================================================
-         5. ユーティリティ（品詞・同義語・穴埋め・音声・効果音）
+         5. ユーティリティ（品詞・同義語・忘却判定・穴埋め・日別ログ・音声・効果音）
          ========================================================= */
       function normalizePos(posStr) {
         const s = String(posStr || '').trim().toLowerCase();
@@ -2161,34 +2805,99 @@
         return 'other';
       }
 
+      // 類義語判定：メモ化キャッシュ & 汎用除外語
+      const meaningParseCache = new Map();
+      const MEANING_STOPWORDS = new Set([
+        'こと', 'もの', 'ある', 'なる', 'いる', 'する', 'ため', 'よう', 'ほう'
+      ]);
+
+      // 意味パーツの表記ゆれ正規化（先頭助詞・末尾語尾の安全な除去）
+      function normalizeMeaningPart(str) {
+        let s = String(str || '').replace(/[\s\u3000]+/g, '');
+        if (!s) return '';
+
+        // 先頭の波線・記号を除去
+        s = s.replace(/^[〜～~…\.]+/, '');
+        if (!s) return '';
+
+        // 先頭の定型接頭語・助詞を除去（除去後に2文字以上残る場合のみ）
+        const prefixRegex = /^(?:から|より|する|を|に|の|が|と|で|へ)/;
+        let prev;
+        do {
+          prev = s;
+          const m = s.match(prefixRegex);
+          if (m && (s.length - m[0].length) >= 2) {
+            s = s.slice(m[0].length);
+          }
+        } while (s !== prev);
+
+        // 末尾の活用語尾・接尾語を長いものから順に除去（除去後に2文字以上残る場合のみ）
+        const suffixes = ['している', 'である', '的な', '的に', 'した', 'する', '的', 'な', 'の'];
+        do {
+          prev = s;
+          for (let i = 0; i < suffixes.length; i++) {
+            const suf = suffixes[i];
+            if (s.endsWith(suf) && (s.length - suf.length) >= 2) {
+              s = s.slice(0, -suf.length);
+              break;
+            }
+          }
+        } while (s !== prev);
+
+        if (!s || MEANING_STOPWORDS.has(s)) return '';
+        return s;
+      }
+
       function parseMeaning(meaningStr) {
         const raw = String(meaningStr || '');
-        const approxWords = [];
-        const approxRegex = /≒\s*([a-zA-Z][a-zA-Z\-']*)/g;
+        if (meaningParseCache.has(raw)) {
+          return meaningParseCache.get(raw);
+        }
+
+        // ≒ / ＝ / = の後に続く類義英単語（カンマ区切り複数にも対応）を抽出
+        const approxSet = new Set();
+        const approxRegex = /[≒＝=]\s*([a-zA-Z][a-zA-Z\-']*(?:\s*,\s*[a-zA-Z][a-zA-Z\-']*)*)/g;
         let m;
         while ((m = approxRegex.exec(raw)) !== null) {
-          approxWords.push(m[1].toLowerCase());
+          m[1].split(',').forEach(token => {
+            const w = token.trim().toLowerCase();
+            if (w) approxSet.add(w);
+          });
         }
+
+        // 括弧書きおよび ≒/＝/= 以降を除去して意味パーツを分割・正規化
         const cleaned = raw
           .replace(/（[^）]*）/g, '')
           .replace(/\([^)]*\)/g, '')
           .replace(/［[^］]*］/g, '')
           .replace(/\[[^\]]*\]/g, '')
-          .replace(/≒[^\s；;、,・\/]*/g, '');
-        const parts = cleaned
-          .split(/[；;、,・\/]/)
-          .map(p => p.trim())
-          .filter(Boolean);
-        return { parts, approxWords };
+          .replace(/[≒＝=][^；;、・\/]*/g, '');
+
+        const partSet = new Set();
+        cleaned.split(/[；;、,・\/]/).forEach(p => {
+          const norm = normalizeMeaningPart(p);
+          if (norm) partSet.add(norm);
+        });
+
+        const result = {
+          parts: Array.from(partSet),
+          approxWords: Array.from(approxSet)
+        };
+        meaningParseCache.set(raw, result);
+        return result;
       }
 
       function isSynonymPair(w1, w2) {
         if (!w1 || !w2 || w1.id === w2.id) return false;
         const p1 = parseMeaning(w1.meaning);
         const p2 = parseMeaning(w2.meaning);
-        const word1 = w1.word.toLowerCase();
-        const word2 = w2.word.toLowerCase();
+        const word1 = String(w1.word || '').trim().toLowerCase();
+        const word2 = String(w2.word || '').trim().toLowerCase();
+
+        // ≒ / ＝ / = で明示された類義英単語の相互一致
         if (p1.approxWords.includes(word2) || p2.approxWords.includes(word1)) return true;
+
+        // 正規化済み意味パーツの1つ以上一致
         for (let i = 0; i < p1.parts.length; i++) {
           if (p2.parts.includes(p1.parts[i])) return true;
         }
@@ -2199,30 +2908,92 @@
         return words.filter(w => isSynonymPair(targetWord, w));
       }
 
-      // 例文穴埋め（大文字小文字ゆれ・簡易語尾変化 s/es/ed/ing/d/ies/ied に対応）
-      function makeClozeSentence(example, word) {
-        if (!example || !word) return null;
-        const base = word.trim();
-        if (!base) return null;
-        const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const forms = [base, base + 's', base + 'es', base + 'ed', base + 'ing'];
-        if (base.endsWith('e') && base.length > 2) {
-          const stem = base.slice(0, -1);
-          forms.push(base + 'd', stem + 'ing');
-        }
-        if (base.endsWith('y') && base.length > 2) {
-          const stem = base.slice(0, -1);
-          forms.push(stem + 'ies', stem + 'ied');
-        }
-        const pattern = new RegExp('\\b(' + forms.map(esc).join('|') + ')\\b', 'gi');
-        if (!pattern.test(example)) return null;
-        return example.replace(pattern, '(　　　)');
-      }
-
       function getWordStat(id) {
         const s = stats[id];
         if (!s) return { attempts: 0, correct: 0, lastAnsweredAt: 0, streak: 0 };
         return s;
+      }
+
+      // 忘却曲線ベース：今日の復習（期限切れ）判定
+      function isDueForReview(wordId) {
+        const s = getWordStat(wordId);
+        if (s.attempts === 0) return false;
+        if (s.streak === 0) return true;
+        const elapsedMin = s.lastAnsweredAt ? (Date.now() - s.lastAnsweredAt) / 60000 : 999999;
+        const rate = s.correct / s.attempts;
+        if (rate < 0.5 && elapsedMin >= 5) return true;
+        const intervals = [5, 15, 60, 360, 1440, 4320];
+        const targetMin = intervals[Math.min(s.streak, intervals.length - 1)];
+        return elapsedMin >= targetMin;
+      }
+
+      // 例文穴埋め（不規則変化・子音重複・e落ち・y変化・比較級/最上級対応）
+      function makeClozeSentence(example, word) {
+        if (!example || !word) return null;
+        const base = word.trim();
+        if (!base) return null;
+        const lower = base.toLowerCase();
+        const formSet = new Set([base, lower]);
+
+        // 不規則変化テーブル
+        if (IRREGULAR_FORMS[lower]) {
+          IRREGULAR_FORMS[lower].forEach(f => formSet.add(f));
+        }
+
+        // 基本規則変化
+        formSet.add(lower + 's');
+        formSet.add(lower + 'es');
+        formSet.add(lower + 'ed');
+        formSet.add(lower + 'ing');
+        formSet.add(lower + 'er');
+        formSet.add(lower + 'est');
+
+        // e落ち
+        if (lower.endsWith('e') && lower.length > 2) {
+          const stem = lower.slice(0, -1);
+          formSet.add(lower + 'd');
+          formSet.add(lower + 'r');
+          formSet.add(lower + 'st');
+          formSet.add(stem + 'ing');
+        }
+
+        // y変化
+        if (lower.endsWith('y') && lower.length > 2) {
+          const stem = lower.slice(0, -1);
+          formSet.add(stem + 'ies');
+          formSet.add(stem + 'ied');
+          formSet.add(stem + 'ier');
+          formSet.add(stem + 'iest');
+        }
+
+        // 末尾子音重ね（例: stop->stopped, occur->occurred, commit->committed）
+        const lastChar = lower.slice(-1);
+        if (/^[bcdfghjklmnpqrstvwxz]$/.test(lastChar) && lower.length >= 3) {
+          formSet.add(lower + lastChar + 'ed');
+          formSet.add(lower + lastChar + 'ing');
+          formSet.add(lower + lastChar + 'er');
+          formSet.add(lower + lastChar + 'est');
+        }
+
+        const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // 長い語形を先にマッチさせる
+        const sortedForms = Array.from(formSet).sort((a, b) => b.length - a.length);
+        const pattern = new RegExp('\\b(' + sortedForms.map(esc).join('|') + ')\\b', 'gi');
+        if (!pattern.test(example)) return null;
+        return example.replace(pattern, '(　　　)');
+      }
+
+      function formatDateKey(dateObj) {
+        const y = dateObj.getFullYear();
+        const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const d = String(dateObj.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
+
+      function recordDailyAnswer() {
+        const key = formatDateKey(new Date());
+        dailyLog[key] = (Number(dailyLog[key]) || 0) + 1;
+        storageSet(KEYS.DAILY_LOG, dailyLog);
       }
 
       function formatStatShort(id) {
@@ -2258,7 +3029,7 @@
         }, 2200);
       }
 
-      // Web Speech API 英語発音（速度対応・非対応保護）
+      // Web Speech API 英語発音
       function speakEnglish(text, notifyUnsupported) {
         if (!text) return;
         if (!('speechSynthesis' in window)) {
@@ -2333,7 +3104,7 @@
       }
 
       /* =========================================================
-         6. フラグ操作ヘルパー（復習・ブックマーク・覚えた・メモ）
+         6. フラグ操作ヘルパー
          ========================================================= */
       function toggleIdInArray(arr, id, storageKey) {
         const idx = arr.indexOf(id);
@@ -2381,17 +3152,20 @@
          8. 画面切替 & モーダル
          ========================================================= */
       function showView(viewId) {
+        if (viewId !== 'view-audio') {
+          stopAudioPlayer();
+        }
         document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
         const target = document.getElementById(viewId);
         if (target) target.classList.add('active');
 
-        const isQuizOrResult = (viewId === 'view-quiz' || viewId === 'view-result');
+        const isFullMode = (viewId === 'view-quiz' || viewId === 'view-result' || viewId === 'view-flashcard' || viewId === 'view-audio');
         const bottomNav = document.getElementById('bottom-nav');
         const startBar = document.getElementById('fixed-start-bar');
-        if (bottomNav) bottomNav.classList.toggle('hidden', isQuizOrResult);
+        if (bottomNav) bottomNav.classList.toggle('hidden', isFullMode);
         if (startBar) startBar.classList.toggle('hidden', viewId !== 'view-home');
 
-        if (!isQuizOrResult) {
+        if (!isFullMode) {
           const tabMap = { 'view-home': 'home', 'view-history': 'history', 'view-vocab': 'vocab' };
           const activeTab = tabMap[viewId] || 'home';
           document.querySelectorAll('.nav-item').forEach(btn => {
@@ -2426,6 +3200,8 @@
         if (settings.mode === 'level') {
           if (settings.levelKey === 'all') {
             pool = words.slice();
+          } else if (settings.levelKey === 'due') {
+            pool = words.filter(w => isDueForReview(w.id));
           } else if (settings.levelKey === 'review') {
             const revSet = new Set(reviewIds);
             pool = words.filter(w => revSet.has(w.id));
@@ -2477,6 +3253,9 @@
         const noWordsBanner = document.getElementById('no-words-banner');
         if (noWordsBanner) noWordsBanner.classList.toggle('hidden', words.length > 0);
 
+        const homeDebug = document.getElementById('home-debug-line');
+        if (homeDebug) homeDebug.textContent = `読込済：${words.length}語（${chunkCounts.length}ファイル）`;
+
         // 途中再開バナー
         const resumeBanner = document.getElementById('resume-banner');
         if (resumeBanner) {
@@ -2503,10 +3282,10 @@
 
         // 動的100語レベルボタン ＋ 習熟率ミニバー
         const grid = document.getElementById('level-grid');
+        const masterSet = new Set(masteredIds);
         if (grid) {
           const maxId = getMaxWordId();
           const numLevels = maxId > 0 ? Math.ceil(maxId / 100) : 0;
-          const masterSet = new Set(masteredIds);
           let html = '';
           for (let i = 0; i < numLevels; i++) {
             const start = i * 100 + 1;
@@ -2539,19 +3318,25 @@
         }
 
         const btnAll = document.getElementById('btn-level-all');
+        const btnDue = document.getElementById('btn-level-due');
         const btnRev = document.getElementById('btn-level-review');
         const btnBm = document.getElementById('btn-level-bookmark');
         const lblAll = document.getElementById('label-all-count');
+        const lblDue = document.getElementById('label-due-count');
         const lblRev = document.getElementById('label-review-count');
         const lblBm = document.getElementById('label-bookmark-count');
+
+        const validDueCount = words.filter(w => isDueForReview(w.id) && (!settings.excludeMastered || !masterSet.has(w.id))).length;
         const validRevCount = words.filter(w => reviewIds.includes(w.id)).length;
         const validBmCount = words.filter(w => bookmarkedIds.includes(w.id)).length;
-        const validMasterCount = words.filter(w => masteredIds.includes(w.id)).length;
+        const validMasterCount = words.filter(w => masterSet.has(w.id)).length;
 
         if (btnAll) btnAll.classList.toggle('active', settings.levelKey === 'all');
+        if (btnDue) btnDue.classList.toggle('active', settings.levelKey === 'due');
         if (btnRev) btnRev.classList.toggle('active', settings.levelKey === 'review');
         if (btnBm) btnBm.classList.toggle('active', settings.levelKey === 'bookmark');
         if (lblAll) lblAll.textContent = `${words.length}語`;
+        if (lblDue) lblDue.textContent = `${validDueCount}語`;
         if (lblRev) lblRev.textContent = `${validRevCount}語`;
         if (lblBm) lblBm.textContent = `${validBmCount}語`;
 
@@ -2581,11 +3366,13 @@
         setChk('toggle-home-memory', settings.memoryMode);
         setChk('toggle-home-contrast', settings.highContrast);
 
-        // 該当語数 & スタートボタン
+        // 該当語数 & スタートバーボタン
         const { pool, rangeError } = getFilteredWordsForHome();
         const matchLabel = document.getElementById('home-match-count');
         const rangeMsg = document.getElementById('range-status-msg');
         const startBtn = document.getElementById('btn-start-quiz');
+        const fcBtn = document.getElementById('btn-start-flashcard');
+        const audioBtn = document.getElementById('btn-start-audio');
 
         if (matchLabel) matchLabel.textContent = `該当 ${pool.length}語`;
         if (rangeMsg) {
@@ -2598,8 +3385,12 @@
           }
         }
 
+        const isEmpty = pool.length === 0;
+        if (fcBtn) fcBtn.disabled = isEmpty;
+        if (audioBtn) audioBtn.disabled = isEmpty;
+
         if (startBtn) {
-          if (pool.length === 0) {
+          if (isEmpty) {
             startBtn.disabled = true;
             startBtn.textContent = '条件に合う単語がありません';
           } else {
@@ -2666,12 +3457,10 @@
           [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
         }
 
-        // 第1段階：同義語を除外して3つ選ぶ
         for (let i = 0; i < shuffled.length && chosen.length < 4; i++) {
           const cand = shuffled[i];
           if (!chosen.some(c => isSynonymPair(c, cand))) chosen.push(cand);
         }
-        // 第2段階：候補不足時のみ条件を緩めて補完
         if (chosen.length < 4) {
           for (let i = 0; i < shuffled.length && chosen.length < 4; i++) {
             const cand = shuffled[i];
@@ -2687,11 +3476,12 @@
       }
 
       /* =========================================================
-         11. クイズ進行・途中保存・フィードバック
+         11. 4択クイズ進行・途中保存・フィードバック
          ========================================================= */
       function getCurrentRangeLabel() {
         if (settings.mode === 'range') return `範囲 ${settings.rangeStart}〜${settings.rangeEnd}`;
         if (settings.levelKey === 'all') return '全単語';
+        if (settings.levelKey === 'due') return '今日の復習';
         if (settings.levelKey === 'review') return '復習モード';
         if (settings.levelKey === 'bookmark') return '★ブックマーク';
         const idx = Number(settings.levelKey);
@@ -2744,9 +3534,9 @@
           elapsedBaseSec: 0,
           answered: false,
           lastChoiceId: null,
-          lastStatus: null, // 'correct' | 'wrong' | 'pass'
+          lastStatus: null,
           currentChoices: [],
-          currentDirection: 'en2ja', // 'en2ja' | 'ja2en' | 'cloze' | 'listening'
+          currentDirection: 'en2ja',
           quizType: settings.quizType,
           isReviewMode: (typeof isReviewRun === 'boolean') ? isReviewRun : (settings.mode === 'level' && settings.levelKey === 'review'),
           label: customLabel || getCurrentRangeLabel(),
@@ -2802,15 +3592,16 @@
       }
 
       function syncQuizTopToggles() {
+        const soundSvg = settings.soundOn
+          ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>'
+          : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
         const bSound = document.getElementById('btn-quiz-sound');
+        const bFcSound = document.getElementById('btn-fc-sound');
         const bSmart = document.getElementById('btn-quiz-smart');
         const bMem = document.getElementById('btn-quiz-memory');
-        if (bSound) {
-          bSound.classList.toggle('active', !!settings.soundOn);
-          bSound.innerHTML = settings.soundOn
-            ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>'
-            : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
-        }
+        if (bSound) { bSound.classList.toggle('active', !!settings.soundOn); bSound.innerHTML = soundSvg; }
+        if (bFcSound) { bFcSound.classList.toggle('active', !!settings.soundOn); bFcSound.innerHTML = soundSvg; }
         if (bSmart) {
           bSmart.classList.toggle('active', !!settings.smartMode);
           bSmart.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
@@ -2856,15 +3647,12 @@
         quiz.memoryHidden = !!settings.memoryMode;
         quiz.currentChoices = buildChoices(w);
 
-        // 出題形式決定
         let dir = quiz.quizType;
-        if (dir === 'random') {
-          dir = Math.random() < 0.5 ? 'en2ja' : 'ja2en';
-        }
+        if (dir === 'random') dir = Math.random() < 0.5 ? 'en2ja' : 'ja2en';
         let clozeText = null;
         if (dir === 'cloze') {
           clozeText = makeClozeSentence(w.example, w.word);
-          if (!clozeText) dir = 'en2ja'; // フォールバック
+          if (!clozeText) dir = 'en2ja';
         }
         quiz.currentDirection = dir;
 
@@ -2926,7 +3714,6 @@
           }
         }
 
-        // 4択ボタン
         const listEl = document.getElementById('choices-list');
         if (listEl) {
           listEl.innerHTML = quiz.currentChoices.map((c, idx) => {
@@ -2969,7 +3756,6 @@
         const passWrap = document.getElementById('pass-btn-wrap');
         if (passWrap) passWrap.classList.add('hidden');
 
-        // リスニング時は回答後にスペルを表示
         if (quiz.currentDirection === 'listening') {
           const qText = document.getElementById('quiz-question-text');
           if (qText) {
@@ -2978,7 +3764,6 @@
           }
         }
 
-        // 成績・復習更新
         const s = getWordStat(target.id);
         s.attempts += 1;
         s.lastAnsweredAt = Date.now();
@@ -3001,11 +3786,11 @@
         }
         stats[target.id] = s;
         storageSet(KEYS.STATS, stats);
+        recordDailyAnswer();
 
         quiz.results.push({ word: target, status });
         persistQuizSession();
 
-        // 効果音
         if (isCorrect) {
           const isMilestone = (quiz.streak > 0 && quiz.streak % 5 === 0);
           playSoundCorrect(isMilestone);
@@ -3014,7 +3799,6 @@
           playSoundWrong();
         }
 
-        // 4択ボタンの記号・枠線・色ハイライト
         document.querySelectorAll('#choices-list .choice-btn').forEach(btn => {
           const cid = Number(btn.dataset.choiceId);
           const mark = btn.querySelector('.choice-mark');
@@ -3241,9 +4025,387 @@
       }
 
       /* =========================================================
-         12. 履歴画面 & JSONバックアップ
+         12. 高速フラッシュカード（2択仕分け）
          ========================================================= */
+      function startFlashcard(customPool) {
+        ensureAudioContext();
+        const pool = customPool || getFilteredWordsForHome().pool;
+        if (!pool || pool.length === 0) return;
+
+        const ordered = sortWordsForQuiz(pool);
+        const count = customPool
+          ? ordered.length
+          : (settings.questionCount === 'all' ? ordered.length : Math.min(Number(settings.questionCount), ordered.length));
+
+        fc = {
+          cards: ordered.slice(0, count),
+          index: 0,
+          revealed: false,
+          okCount: 0,
+          ngCount: 0,
+          streak: 0,
+          ngCards: [],
+          isReviewMode: (settings.mode === 'level' && settings.levelKey === 'review')
+        };
+
+        showView('view-flashcard');
+        syncQuizTopToggles();
+        const playArea = document.getElementById('fc-play-area');
+        const doneArea = document.getElementById('fc-done-area');
+        if (playArea) playArea.classList.remove('hidden');
+        if (doneArea) doneArea.classList.add('hidden');
+        renderFlashcard();
+      }
+
+      function syncFlashcardFlags(id) {
+        const bBm = document.getElementById('btn-fc-bookmark');
+        const bMas = document.getElementById('btn-fc-mastered');
+        const isBm = bookmarkedIds.includes(id);
+        const isMas = masteredIds.includes(id);
+        if (bBm) { bBm.classList.toggle('active-flag', isBm); bBm.textContent = isBm ? '★ ブックマーク済' : '☆ ブックマーク'; }
+        if (bMas) { bMas.classList.toggle('active-flag', isMas); bMas.textContent = isMas ? '✓ 完全除外済' : '✓ 完全除外（覚えた）'; }
+      }
+
+      function renderFlashcard() {
+        if (!fc) return;
+        const w = fc.cards[fc.index];
+        fc.revealed = false;
+
+        const total = fc.cards.length;
+        const progText = document.getElementById('fc-progress-text');
+        const progFill = document.getElementById('fc-progress-fill');
+        const streakText = document.getElementById('fc-streak-text');
+        if (progText) progText.textContent = `${fc.index + 1} / ${total}`;
+        if (progFill) progFill.style.width = `${(fc.index / total) * 100}%`;
+        if (streakText) streakText.textContent = fc.streak >= 2 ? `${fc.streak}連続OK` : '';
+
+        const idEl = document.getElementById('fc-word-id');
+        const statEl = document.getElementById('fc-word-stat');
+        const wordEl = document.getElementById('fc-word-text');
+        const hintEl = document.getElementById('fc-tap-hint');
+        const backEl = document.getElementById('fc-back');
+        const meanEl = document.getElementById('fc-meaning-text');
+        const posEl = document.getElementById('fc-pos-text');
+        const exBox = document.getElementById('fc-ex-box');
+        const exEn = document.getElementById('fc-example-en');
+        const exJa = document.getElementById('fc-example-ja');
+        const noteView = document.getElementById('fc-note-view');
+
+        if (idEl) idEl.textContent = `No.${w.id}`;
+        if (statEl) statEl.textContent = formatStatShort(w.id);
+        if (wordEl) wordEl.textContent = w.word;
+        if (hintEl) hintEl.classList.remove('hidden');
+        if (backEl) backEl.classList.add('hidden');
+
+        if (meanEl) meanEl.textContent = w.meaning;
+        if (posEl) posEl.textContent = w.pos;
+        if (exBox) exBox.classList.toggle('hidden', !w.example);
+        if (exEn) exEn.textContent = w.example || '';
+        if (exJa) exJa.textContent = w.exampleJa || '';
+
+        const noteTxt = notes[w.id] || '';
+        if (noteView) {
+          noteView.classList.toggle('hidden', !noteTxt);
+          noteView.textContent = noteTxt ? `✎ ${noteTxt}` : '';
+        }
+
+        syncFlashcardFlags(w.id);
+
+        if (settings.autoSpeak) {
+          speakEnglish(w.word, false);
+        }
+      }
+
+      function revealFlashcard() {
+        if (!fc || fc.revealed) return;
+        fc.revealed = true;
+        const hintEl = document.getElementById('fc-tap-hint');
+        const backEl = document.getElementById('fc-back');
+        if (hintEl) hintEl.classList.add('hidden');
+        if (backEl) backEl.classList.remove('hidden');
+      }
+
+      function handleFlashcardAnswer(isOk) {
+        if (!fc) return;
+        ensureAudioContext();
+        const w = fc.cards[fc.index];
+        const s = getWordStat(w.id);
+        s.attempts += 1;
+        s.lastAnsweredAt = Date.now();
+
+        if (isOk) {
+          s.correct += 1;
+          s.streak += 1;
+          fc.okCount += 1;
+          fc.streak += 1;
+          if (fc.isReviewMode) {
+            reviewIds = reviewIds.filter(id => id !== w.id);
+            storageSet(KEYS.REVIEW, reviewIds);
+          }
+          const isMilestone = (fc.streak > 0 && fc.streak % 5 === 0);
+          playSoundCorrect(isMilestone);
+          if (isMilestone) showToast(`${fc.streak}連続OK！`, true);
+        } else {
+          s.streak = 0;
+          fc.ngCount += 1;
+          fc.streak = 0;
+          fc.ngCards.push(w);
+          if (!reviewIds.includes(w.id)) {
+            reviewIds.push(w.id);
+            storageSet(KEYS.REVIEW, reviewIds);
+          }
+          playSoundWrong();
+        }
+        stats[w.id] = s;
+        storageSet(KEYS.STATS, stats);
+        recordDailyAnswer();
+
+        if (fc.index + 1 < fc.cards.length) {
+          fc.index += 1;
+          renderFlashcard();
+        } else {
+          const progFill = document.getElementById('fc-progress-fill');
+          if (progFill) progFill.style.width = '100%';
+          const playArea = document.getElementById('fc-play-area');
+          const doneArea = document.getElementById('fc-done-area');
+          const doneScore = document.getElementById('fc-done-score');
+          const retryNg = document.getElementById('btn-fc-retry-ng');
+          if (playArea) playArea.classList.add('hidden');
+          if (doneArea) doneArea.classList.remove('hidden');
+          if (doneScore) doneScore.textContent = `OK ${fc.okCount}枚 / まだ ${fc.ngCount}枚`;
+          if (retryNg) {
+            retryNg.classList.toggle('hidden', fc.ngCards.length === 0);
+            retryNg.textContent = `「まだ」だけもう一度（${fc.ngCards.length}枚）`;
+          }
+        }
+      }
+
+      /* =========================================================
+         13. 聞き流しモード（自動再生プレイヤー）
+         ========================================================= */
+      function stopAudioPlayer() {
+        audioPlayer.playing = false;
+        audioPlayer.token += 1;
+        audioPlayer.step = 'idle';
+        clearTimeout(audioPlayer.timer);
+        audioPlayer.timer = null;
+        if ('speechSynthesis' in window) {
+          try { window.speechSynthesis.cancel(); } catch (e) {}
+        }
+        const playBtn = document.getElementById('btn-audio-play');
+        const badge = document.getElementById('audio-step-badge');
+        if (playBtn) playBtn.textContent = '▶ 再生';
+        if (badge) badge.textContent = '一時停止中';
+      }
+
+      function startAudioView() {
+        const pool = getFilteredWordsForHome().pool;
+        if (!pool || pool.length === 0) return;
+
+        let list = pool.slice();
+        if (settings.audioShuffle) {
+          for (let i = list.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [list[i], list[j]] = [list[j], list[i]];
+          }
+        }
+
+        audioPlayer.list = list;
+        audioPlayer.index = 0;
+        audioPlayer.label = getCurrentRangeLabel();
+        stopAudioPlayer();
+
+        showView('view-audio');
+        syncAudioSettingsUI();
+        renderAudioCard();
+      }
+
+      function syncAudioSettingsUI() {
+        const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = !!val; };
+        setChk('toggle-audio-ja', settings.audioJa);
+        setChk('toggle-audio-ex', settings.audioEx);
+        setChk('toggle-audio-shuffle', settings.audioShuffle);
+        setChk('toggle-audio-loop', settings.audioLoop);
+        document.querySelectorAll('#audio-gap-row .chip').forEach(c => {
+          c.classList.toggle('active', Number(c.dataset.gap) === Number(settings.audioGap));
+        });
+      }
+
+      function syncAudioFlags(id) {
+        const bBm = document.getElementById('btn-audio-bm');
+        const bRev = document.getElementById('btn-audio-rev');
+        const bMas = document.getElementById('btn-audio-mas');
+        const isBm = bookmarkedIds.includes(id);
+        const isRev = reviewIds.includes(id);
+        const isMas = masteredIds.includes(id);
+        if (bBm) { bBm.classList.toggle('active-flag', isBm); bBm.textContent = isBm ? '★ 登録済' : '☆ ブックマーク'; }
+        if (bRev) { bRev.classList.toggle('active-flag', isRev); bRev.textContent = isRev ? '✓ 復習中' : '復習に入れる'; }
+        if (bMas) { bMas.classList.toggle('active-flag', isMas); bMas.textContent = isMas ? '✓ 覚えた' : '覚えた（除外）'; }
+      }
+
+      function renderAudioCard() {
+        if (!audioPlayer.list.length) return;
+        const w = audioPlayer.list[audioPlayer.index];
+        const total = audioPlayer.list.length;
+
+        const prog = document.getElementById('audio-progress-text');
+        const lbl = document.getElementById('audio-label-text');
+        const fill = document.getElementById('audio-progress-fill');
+        const idEl = document.getElementById('audio-word-id');
+        const posEl = document.getElementById('audio-word-pos');
+        const wordEl = document.getElementById('audio-word-text');
+        const meanEl = document.getElementById('audio-meaning-text');
+        const exBox = document.getElementById('audio-ex-box');
+        const exEn = document.getElementById('audio-example-en');
+        const exJa = document.getElementById('audio-example-ja');
+
+        if (prog) prog.textContent = `${audioPlayer.index + 1} / ${total}`;
+        if (lbl) lbl.textContent = audioPlayer.label;
+        if (fill) fill.style.width = `${((audioPlayer.index + 1) / total) * 100}%`;
+        if (idEl) idEl.textContent = `No.${w.id}`;
+        if (posEl) posEl.textContent = w.pos || '';
+        if (wordEl) wordEl.textContent = w.word;
+        if (meanEl) meanEl.textContent = w.meaning;
+        if (exBox) exBox.classList.toggle('hidden', !w.example);
+        if (exEn) exEn.textContent = w.example || '';
+        if (exJa) exJa.textContent = w.exampleJa || '';
+
+        syncAudioFlags(w.id);
+      }
+
+      function speakAudioUtterance(text, lang, token, onDone) {
+        if (!('speechSynthesis' in window)) {
+          showToast('このブラウザは音声読み上げに非対応です');
+          stopAudioPlayer();
+          return;
+        }
+        let finished = false;
+        const finishOnce = () => {
+          if (finished || token !== audioPlayer.token || !audioPlayer.playing) return;
+          finished = true;
+          clearTimeout(fallbackTimer);
+          onDone();
+        };
+
+        // Safari等でonendが発火しない場合の安全フォールバック
+        const estMs = Math.min(15000, Math.max(4000, text.length * 160));
+        const fallbackTimer = setTimeout(finishOnce, estMs);
+
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = lang;
+          utter.rate = lang === 'en-US' ? (Number(settings.speechRate) || 1.0) : 1.05;
+          const voices = window.speechSynthesis.getVoices();
+          const v = voices.find(x => x.lang === lang) || voices.find(x => x.lang && x.lang.startsWith(lang.slice(0, 2)));
+          if (v) utter.voice = v;
+          utter.onend = finishOnce;
+          utter.onerror = finishOnce;
+          window.speechSynthesis.speak(utter);
+        } catch (e) {
+          finishOnce();
+        }
+      }
+
+      function playCurrentAudioItem() {
+        if (!audioPlayer.playing || !audioPlayer.list.length) return;
+        const token = ++audioPlayer.token;
+        const w = audioPlayer.list[audioPlayer.index];
+        const gap = Number(settings.audioGap) || 1000;
+        const badge = document.getElementById('audio-step-badge');
+
+        renderAudioCard();
+
+        const steps = [{ name: '英単語', text: w.word, lang: 'en-US' }];
+        if (settings.audioJa && w.meaning) {
+          const cleanJa = w.meaning.replace(/（[^）]*）/g, '').replace(/［[^］]*］/g, '').replace(/≒[^\s；;、,]*/g, '').trim();
+          if (cleanJa) steps.push({ name: '意味', text: cleanJa, lang: 'ja-JP' });
+        }
+        if (settings.audioEx && w.example) {
+          steps.push({ name: '例文', text: w.example, lang: 'en-US' });
+        }
+
+        let sIdx = 0;
+        const runStep = () => {
+          if (token !== audioPlayer.token || !audioPlayer.playing) return;
+          if (sIdx >= steps.length) {
+            audioPlayer.timer = setTimeout(() => {
+              if (token !== audioPlayer.token || !audioPlayer.playing) return;
+              if (audioPlayer.index + 1 < audioPlayer.list.length) {
+                audioPlayer.index += 1;
+                playCurrentAudioItem();
+              } else if (settings.audioLoop) {
+                audioPlayer.index = 0;
+                playCurrentAudioItem();
+              } else {
+                stopAudioPlayer();
+                showToast('聞き流し再生が完了しました');
+              }
+            }, gap);
+            return;
+          }
+
+          const cur = steps[sIdx++];
+          if (badge) badge.textContent = `再生中：${cur.name}`;
+          speakAudioUtterance(cur.text, cur.lang, token, () => {
+            audioPlayer.timer = setTimeout(runStep, gap);
+          });
+        };
+
+        runStep();
+      }
+
+      /* =========================================================
+         14. 履歴画面・学習カレンダー・JSONバックアップ
+         ========================================================= */
+      function renderStudyCalendar() {
+        const todayEl = document.getElementById('stat-today-count');
+        const streakEl = document.getElementById('stat-streak-days');
+        const totalEl = document.getElementById('stat-total-answers');
+        const gridEl = document.getElementById('study-calendar-grid');
+        const detailEl = document.getElementById('study-calendar-detail');
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayKey = formatDateKey(today);
+        const todayCnt = Number(dailyLog[todayKey]) || 0;
+
+        let totalCnt = 0;
+        Object.keys(dailyLog).forEach(k => { totalCnt += (Number(dailyLog[k]) || 0); });
+
+        // 連続学習日数計算（今日が0なら昨日から遡る）
+        let streakDays = 0;
+        const cursor = new Date(today);
+        if ((Number(dailyLog[formatDateKey(cursor)]) || 0) === 0) {
+          cursor.setDate(cursor.getDate() - 1);
+        }
+        while ((Number(dailyLog[formatDateKey(cursor)]) || 0) > 0) {
+          streakDays++;
+          cursor.setDate(cursor.getDate() - 1);
+        }
+
+        if (todayEl) todayEl.textContent = `${todayCnt}問`;
+        if (streakEl) streakEl.textContent = `${streakDays}日`;
+        if (totalEl) totalEl.textContent = `${totalCnt}問`;
+
+        if (gridEl) {
+          let html = '';
+          for (let i = 27; i >= 0; i--) {
+            const d = new Date(today);
+            d.setDate(today.getDate() - i);
+            const key = formatDateKey(d);
+            const cnt = Number(dailyLog[key]) || 0;
+            const lv = cnt === 0 ? 0 : (cnt < 10 ? 1 : (cnt < 30 ? 2 : 3));
+            const isToday = (i === 0) ? ' is-today' : '';
+            html += `<button type="button" class="cal-cell lv-${lv}${isToday}" data-cal-date="${key}" data-cal-cnt="${cnt}" aria-label="${key} ${cnt}問">${d.getDate()}</button>`;
+          }
+          gridEl.innerHTML = html;
+        }
+        if (detailEl) detailEl.textContent = `${todayKey}：${todayCnt}問`;
+      }
+
       function renderHistory() {
+        renderStudyCalendar();
         const listEl = document.getElementById('history-list');
         if (!listEl) return;
         if (historyList.length === 0) {
@@ -3275,6 +4437,7 @@
           masteredIds,
           notes,
           historyList,
+          dailyLog,
           customWords,
           deletedIds
         };
@@ -3293,7 +4456,7 @@
       }
 
       /* =========================================================
-         13. 単語帳画面 & CSV入出力
+         15. 単語帳画面 & CSV入出力 & デバッグ表示
          ========================================================= */
       function renderVocabLevelOptions() {
         const sel = document.getElementById('vocab-filter-level');
@@ -3308,8 +4471,21 @@
         sel.value = vocabState.level;
       }
 
+      function renderVocabDebug() {
+        const body = document.getElementById('vocab-debug-body');
+        if (!body) return;
+        const chunkDetail = chunkCounts.length > 0
+          ? chunkCounts.map((c, i) => `#${i + 1}:${c}語`).join(' / ')
+          : 'ファイル未検出';
+        body.innerHTML = `
+          <div>内蔵データ：<strong>${builtInWords.length}語</strong>（${chunkCounts.length}ファイル読込：${escapeHtml(chunkDetail)}）</div>
+          <div>カスタム・編集：<strong>${customWords.length}語</strong> ／ 削除済：<strong>${deletedIds.length}語</strong> ／ 有効合計：<strong>${words.length}語</strong></div>
+        `;
+      }
+
       function renderVocab() {
         renderVocabLevelOptions();
+        renderVocabDebug();
         const q = vocabState.search.trim().toLowerCase();
         const revSet = new Set(reviewIds);
         const bmSet = new Set(bookmarkedIds);
@@ -3521,7 +4697,7 @@
       }
 
       /* =========================================================
-         14. イベント登録（nullチェック徹底）
+         16. イベント登録（nullチェック徹底）
          ========================================================= */
       function bindEvents() {
         const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
@@ -3564,19 +4740,21 @@
         });
 
         on('btn-level-all', 'click', () => { settings.levelKey = 'all'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+        on('btn-level-due', 'click', () => { settings.levelKey = 'due'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
         on('btn-level-review', 'click', () => { settings.levelKey = 'review'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
         on('btn-level-bookmark', 'click', () => { settings.levelKey = 'bookmark'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
 
         on('input-range-start', 'input', (e) => { settings.rangeStart = e.target.value; storageSet(KEYS.SETTINGS, settings); renderHome(); });
         on('input-range-end', 'input', (e) => { settings.rangeEnd = e.target.value; storageSet(KEYS.SETTINGS, settings); renderHome(); });
 
-        const bindChipRow = (rowId, attr, key, isNum) => {
+        const bindChipRow = (rowId, attr, key, isNum, extraFn) => {
           on(rowId, 'click', (e) => {
             const c = e.target.closest('.chip');
             if (!c) return;
             settings[key] = isNum ? Number(c.dataset[attr]) : c.dataset[attr];
             storageSet(KEYS.SETTINGS, settings);
-            renderHome();
+            if (extraFn) extraFn();
+            else renderHome();
           });
         };
         bindChipRow('pos-filter-row', 'pos', 'posFilter', false);
@@ -3585,6 +4763,7 @@
         bindChipRow('sort-order-row', 'order', 'sortOrder', false);
         bindChipRow('speech-rate-row', 'rate', 'speechRate', true);
         bindChipRow('smart-delay-row', 'delay', 'smartDelay', true);
+        bindChipRow('audio-gap-row', 'gap', 'audioGap', true, syncAudioSettingsUI);
 
         const bindToggle = (id, key, extraFn) => {
           on(id, 'change', (e) => {
@@ -3600,9 +4779,12 @@
         bindToggle('toggle-home-memory', 'memoryMode', syncQuizTopToggles);
         bindToggle('toggle-home-contrast', 'highContrast', applyTheme);
 
+        // 起動ボタン
         on('btn-start-quiz', 'click', () => startQuiz());
+        on('btn-start-flashcard', 'click', () => startFlashcard());
+        on('btn-start-audio', 'click', () => startAudioView());
 
-        // クイズ画面：戻る（途中保存維持）
+        // クイズ画面：戻る
         on('btn-quiz-back', 'click', () => {
           clearTimeout(smartTimer);
           smartTimer = null;
@@ -3612,12 +4794,14 @@
           showView('view-home');
         });
 
-        on('btn-quiz-sound', 'click', () => {
+        const toggleSoundHandler = () => {
           settings.soundOn = !settings.soundOn;
           storageSet(KEYS.SETTINGS, settings);
           syncQuizTopToggles();
           showToast(settings.soundOn ? '効果音：ON' : '効果音：OFF');
-        });
+        };
+        on('btn-quiz-sound', 'click', toggleSoundHandler);
+        on('btn-fc-sound', 'click', toggleSoundHandler);
 
         on('btn-quiz-smart', 'click', () => {
           settings.smartMode = !settings.smartMode;
@@ -3653,12 +4837,8 @@
           updateMemoryUI();
         });
 
-        on('btn-quiz-speak', 'click', () => {
-          if (quiz) speakEnglish(quiz.questions[quiz.index].word, true);
-        });
-        on('btn-feedback-speak-ex', 'click', () => {
-          if (quiz) speakEnglish(quiz.questions[quiz.index].example, true);
-        });
+        on('btn-quiz-speak', 'click', () => { if (quiz) speakEnglish(quiz.questions[quiz.index].word, true); });
+        on('btn-feedback-speak-ex', 'click', () => { if (quiz) speakEnglish(quiz.questions[quiz.index].example, true); });
 
         on('choices-list', 'click', (e) => {
           const btn = e.target.closest('.choice-btn');
@@ -3712,6 +4892,115 @@
         });
         on('btn-quiz-next', 'click', goNextQuestion);
 
+        // フラッシュカードイベント
+        on('btn-fc-back', 'click', () => { fc = null; renderHome(); showView('view-home'); });
+        on('fc-card', 'click', (e) => {
+          if (e.target.closest('button')) return;
+          revealFlashcard();
+        });
+        on('btn-fc-speak', 'click', (e) => {
+          e.stopPropagation();
+          if (fc) speakEnglish(fc.cards[fc.index].word, true);
+        });
+        on('btn-fc-speak-ex', 'click', (e) => {
+          e.stopPropagation();
+          if (fc) speakEnglish(fc.cards[fc.index].example, true);
+        });
+        on('btn-fc-ng', 'click', () => handleFlashcardAnswer(false));
+        on('btn-fc-ok', 'click', () => handleFlashcardAnswer(true));
+        on('btn-fc-bookmark', 'click', () => {
+          if (!fc) return;
+          const id = fc.cards[fc.index].id;
+          toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
+          syncFlashcardFlags(id);
+        });
+        on('btn-fc-mastered', 'click', () => {
+          if (!fc) return;
+          const id = fc.cards[fc.index].id;
+          toggleIdInArray(masteredIds, id, KEYS.MASTERED);
+          syncFlashcardFlags(id);
+        });
+        on('btn-fc-retry-ng', 'click', () => {
+          if (fc && fc.ngCards.length > 0) startFlashcard(fc.ngCards.slice());
+        });
+        on('btn-fc-home', 'click', () => { fc = null; renderHome(); showView('view-home'); });
+
+        // 聞き流しモードイベント
+        on('btn-audio-back', 'click', () => {
+          stopAudioPlayer();
+          renderHome();
+          showView('view-home');
+        });
+        on('btn-audio-play', 'click', () => {
+          if (!audioPlayer.list.length) return;
+          if (audioPlayer.playing) {
+            stopAudioPlayer();
+          } else {
+            audioPlayer.playing = true;
+            const playBtn = document.getElementById('btn-audio-play');
+            if (playBtn) playBtn.textContent = '⏸ 一時停止';
+            playCurrentAudioItem();
+          }
+        });
+        on('btn-audio-prev', 'click', () => {
+          if (!audioPlayer.list.length) return;
+          const wasPlaying = audioPlayer.playing;
+          stopAudioPlayer();
+          audioPlayer.index = (audioPlayer.index - 1 + audioPlayer.list.length) % audioPlayer.list.length;
+          renderAudioCard();
+          if (wasPlaying) {
+            audioPlayer.playing = true;
+            const playBtn = document.getElementById('btn-audio-play');
+            if (playBtn) playBtn.textContent = '⏸ 一時停止';
+            playCurrentAudioItem();
+          }
+        });
+        on('btn-audio-next', 'click', () => {
+          if (!audioPlayer.list.length) return;
+          const wasPlaying = audioPlayer.playing;
+          stopAudioPlayer();
+          audioPlayer.index = (audioPlayer.index + 1) % audioPlayer.list.length;
+          renderAudioCard();
+          if (wasPlaying) {
+            audioPlayer.playing = true;
+            const playBtn = document.getElementById('btn-audio-play');
+            if (playBtn) playBtn.textContent = '⏸ 一時停止';
+            playCurrentAudioItem();
+          }
+        });
+        bindToggle('toggle-audio-ja', 'audioJa');
+        bindToggle('toggle-audio-ex', 'audioEx');
+        bindToggle('toggle-audio-loop', 'audioLoop');
+        bindToggle('toggle-audio-shuffle', 'audioShuffle', () => {
+          if (!audioPlayer.list.length) return;
+          if (settings.audioShuffle) {
+            for (let i = audioPlayer.list.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [audioPlayer.list[i], audioPlayer.list[j]] = [audioPlayer.list[j], audioPlayer.list[i]];
+            }
+            audioPlayer.index = 0;
+            renderAudioCard();
+          }
+        });
+        on('btn-audio-bm', 'click', () => {
+          if (!audioPlayer.list.length) return;
+          const id = audioPlayer.list[audioPlayer.index].id;
+          toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
+          syncAudioFlags(id);
+        });
+        on('btn-audio-rev', 'click', () => {
+          if (!audioPlayer.list.length) return;
+          const id = audioPlayer.list[audioPlayer.index].id;
+          toggleIdInArray(reviewIds, id, KEYS.REVIEW);
+          syncAudioFlags(id);
+        });
+        on('btn-audio-mas', 'click', () => {
+          if (!audioPlayer.list.length) return;
+          const id = audioPlayer.list[audioPlayer.index].id;
+          toggleIdInArray(masteredIds, id, KEYS.MASTERED);
+          syncAudioFlags(id);
+        });
+
         // グローバル発音委譲
         document.addEventListener('click', (e) => {
           const sp = e.target.closest('[data-speak-btn]');
@@ -3724,18 +5013,36 @@
           if (rowSp) speakEnglish(rowSp.dataset.speak, false);
         });
 
-        // キーボード操作（暗記バナー表示中は1〜4ブロック）
+        // キーボード操作（クイズ & フラッシュカード）
         document.addEventListener('keydown', (e) => {
-          const quizView = document.getElementById('view-quiz');
-          if (!quiz || !quizView || !quizView.classList.contains('active')) return;
           if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-          if (['1', '2', '3', '4'].includes(e.key)) {
-            if (quiz.answered || (settings.memoryMode && quiz.memoryHidden)) return;
-            const idx = Number(e.key) - 1;
-            if (quiz.currentChoices[idx]) handleAnswer(quiz.currentChoices[idx].id, false);
-          } else if ((e.key === 'Enter' || e.key === ' ') && quiz.answered && !settings.smartMode) {
-            e.preventDefault();
-            goNextQuestion();
+
+          const quizView = document.getElementById('view-quiz');
+          if (quiz && quizView && quizView.classList.contains('active')) {
+            if (['1', '2', '3', '4'].includes(e.key)) {
+              if (quiz.answered || (settings.memoryMode && quiz.memoryHidden)) return;
+              const idx = Number(e.key) - 1;
+              if (quiz.currentChoices[idx]) handleAnswer(quiz.currentChoices[idx].id, false);
+            } else if ((e.key === 'Enter' || e.key === ' ') && quiz.answered && !settings.smartMode) {
+              e.preventDefault();
+              goNextQuestion();
+            }
+            return;
+          }
+
+          const fcView = document.getElementById('view-flashcard');
+          const fcPlay = document.getElementById('fc-play-area');
+          if (fc && fcView && fcView.classList.contains('active') && fcPlay && !fcPlay.classList.contains('hidden')) {
+            if (e.key === ' ' || e.key === 'Enter') {
+              e.preventDefault();
+              revealFlashcard();
+            } else if (e.key === '1' || e.key === 'ArrowLeft') {
+              e.preventDefault();
+              handleFlashcardAnswer(false);
+            } else if (e.key === '2' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              handleFlashcardAnswer(true);
+            }
           }
         });
 
@@ -3757,6 +5064,14 @@
           if (type === 'bookmark') toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
           if (type === 'mastered') toggleIdInArray(masteredIds, id, KEYS.MASTERED);
           renderResultItems();
+        });
+
+        // カレンダーマスタップ
+        on('study-calendar-grid', 'click', (e) => {
+          const cell = e.target.closest('.cal-cell');
+          if (!cell) return;
+          const detail = document.getElementById('study-calendar-detail');
+          if (detail) detail.textContent = `${cell.dataset.calDate}：${cell.dataset.calCnt}問`;
         });
 
         // 履歴リセット
@@ -3807,8 +5122,9 @@
               const sCnt = parsed.stats && typeof parsed.stats === 'object' ? Object.keys(parsed.stats).length : 0;
               const cCnt = Array.isArray(parsed.customWords) ? parsed.customWords.length : 0;
               const nCnt = parsed.notes && typeof parsed.notes === 'object' ? Object.keys(parsed.notes).length : 0;
+              const dCnt = parsed.dailyLog && typeof parsed.dailyLog === 'object' ? Object.keys(parsed.dailyLog).length : 0;
               if (pv) {
-                pv.textContent = `復元対象：履歴 ${hCnt}件 / 単語成績 ${sCnt}語 / メモ ${nCnt}件 / カスタム単語 ${cCnt}語`;
+                pv.textContent = `復元対象：履歴 ${hCnt}件 / 成績 ${sCnt}語 / メモ ${nCnt}件 / 日別 ${dCnt}日 / カスタム ${cCnt}語`;
                 pv.classList.remove('hidden');
               }
               if (btn) btn.disabled = false;
@@ -3834,6 +5150,7 @@
           masteredIds = Array.isArray(d.masteredIds) ? d.masteredIds.map(Number).filter(n => !isNaN(n)) : [];
           notes = (d.notes && typeof d.notes === 'object') ? d.notes : {};
           historyList = Array.isArray(d.historyList) ? d.historyList : [];
+          dailyLog = (d.dailyLog && typeof d.dailyLog === 'object') ? d.dailyLog : {};
           customWords = Array.isArray(d.customWords) ? d.customWords : [];
           deletedIds = Array.isArray(d.deletedIds) ? d.deletedIds.map(Number).filter(n => !isNaN(n)) : [];
 
@@ -3843,6 +5160,7 @@
           storageSet(KEYS.MASTERED, masteredIds);
           storageSet(KEYS.NOTES, notes);
           storageSet(KEYS.HISTORY, historyList);
+          storageSet(KEYS.DAILY_LOG, dailyLog);
           storageSet(KEYS.CUSTOM_WORDS, customWords);
           storageSet(KEYS.DELETED_IDS, deletedIds);
           clearQuizSession();
@@ -4039,7 +5357,7 @@
       }
 
       /* =========================================================
-         15. 起動
+         17. 起動
          ========================================================= */
       initData();
       applyTheme();
