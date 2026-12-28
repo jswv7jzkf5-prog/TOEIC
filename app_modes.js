@@ -11,9 +11,10 @@ function startFlashcard(customPool) {
   if (!pool || pool.length === 0) return;
 
   const ordered = sortWordsForQuiz(pool);
+  const reqCnt = Math.max(1, Math.floor(Number(settings.questionCount) || 10));
   const count = customPool
     ? ordered.length
-    : (settings.questionCount === 'all' ? ordered.length : Math.min(Number(settings.questionCount), ordered.length));
+    : (settings.questionCount === 'all' ? ordered.length : Math.min(reqCnt, ordered.length));
 
   fc = {
     cards: ordered.slice(0, count),
@@ -50,6 +51,7 @@ function renderFlashcard() {
   const w = fc.cards[fc.index];
   fc.revealed = false;
   fc.pausedForReview = false;
+  fc.cardShownAt = Date.now();
 
   const actions2 = document.getElementById('fc-actions-2');
   const nextWrap = document.getElementById('fc-next-wrap');
@@ -136,13 +138,22 @@ function handleFlashcardAnswer(isOk) {
   if (!fc || fc.pausedForReview) return;
   ensureAudioContext();
   const w = fc.cards[fc.index];
+  const responseMs = fc.cardShownAt ? Math.min(60000, Math.max(0, Date.now() - fc.cardShownAt)) : null;
   const s = getWordStat(w.id);
   s.attempts += 1;
   s.lastAnsweredAt = Date.now();
+  if (typeof responseMs === 'number') {
+    s.lastResponseMs = responseMs;
+  }
 
   if (isOk) {
     s.correct += 1;
     s.streak += 1;
+    if (typeof responseMs === 'number') {
+      if (typeof s.bestResponseMs !== 'number' || responseMs < s.bestResponseMs) {
+        s.bestResponseMs = responseMs;
+      }
+    }
     fc.okCount += 1;
     fc.streak += 1;
     if (reviewIds.includes(w.id)) {

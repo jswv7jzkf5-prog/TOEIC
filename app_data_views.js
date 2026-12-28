@@ -156,6 +156,8 @@ function renderVocab() {
       if (!isAcquiredWord(w.id)) return false;
     } else if (vocabState.flag === 'unacquired') {
       if (isAcquiredWord(w.id)) return false;
+    } else if (vocabState.flag === 'slow') {
+      if (!isSlowWord(w.id)) return false;
     } else if (vocabState.flag === 'weak') {
       const s = getWordStat(w.id);
       const isLow = s.attempts > 0 && (s.correct / s.attempts) < 0.5;
@@ -185,6 +187,11 @@ function renderVocab() {
     if (vocabState.sort === 'oldest') {
       return (sa.lastAnsweredAt || 0) - (sb.lastAnsweredAt || 0) || a.id - b.id;
     }
+    if (vocabState.sort === 'slowest') {
+      const ta = typeof sa.lastResponseMs === 'number' ? sa.lastResponseMs : -1;
+      const tb = typeof sb.lastResponseMs === 'number' ? sb.lastResponseMs : -1;
+      return tb - ta || a.id - b.id;
+    }
     return a.id - b.id;
   });
 
@@ -209,7 +216,7 @@ function renderVocab() {
       ? '<span class="mini-stat-text">未出題</span>'
       : `<div class="mini-bar-wrap">
           <div class="mini-bar"><div class="mini-bar-fill" style="width:${rate}%"></div></div>
-          <span class="mini-stat-text">正解 ${s.correct}/${s.attempts}回（${rate}%）</span>
+          <span class="mini-stat-text">正解 ${s.correct}/${s.attempts}回（${rate}%）${typeof s.lastResponseMs === 'number' ? `・${formatResponseSec(s.lastResponseMs)}` : ''}</span>
         </div>`;
     const isBm = bmSet.has(w.id);
     const isMas = masSet.has(w.id);

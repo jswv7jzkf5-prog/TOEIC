@@ -83,6 +83,7 @@ function getCurrentRangeLabel() {
   if (settings.levelKey === 'due') return '今日の復習';
   if (settings.levelKey === 'review') return '復習モード';
   if (settings.levelKey === 'acquired') return '習得済み復習';
+  if (settings.levelKey === 'slow') return '反応が遅い単語復習';
   if (settings.levelKey === 'bookmark') return '★ブックマーク';
   const idx = Number(settings.levelKey);
   return `${idx * 100 + 1}〜${(idx + 1) * 100}`;
@@ -100,7 +101,7 @@ function persistQuizSession() {
     isReviewMode: quiz.isReviewMode,
     label: quiz.label,
     quizType: quiz.quizType,
-    results: quiz.results.map(r => ({ id: r.word.id, status: r.status }))
+    results: quiz.results.map(r => ({ id: r.word.id, status: r.status, responseMs: r.responseMs }))
   };
   if (savedSession.index >= savedSession.questionIds.length) {
     clearQuizSession();
@@ -120,9 +121,10 @@ function startQuiz(customPool, customLabel, isReviewRun) {
   if (!pool || pool.length === 0) return;
 
   const ordered = sortWordsForQuiz(pool);
+  const reqCnt = Math.max(1, Math.floor(Number(settings.questionCount) || 10));
   const count = customPool
     ? ordered.length
-    : (settings.questionCount === 'all' ? ordered.length : Math.min(Number(settings.questionCount), ordered.length));
+    : (settings.questionCount === 'all' ? ordered.length : Math.min(reqCnt, ordered.length));
   const questions = ordered.slice(0, count);
 
   quiz = {
@@ -165,7 +167,7 @@ function resumeQuizSession() {
   }
   const results = (savedSession.results || []).map(r => {
     const w = wordMap.get(r.id);
-    return w ? { word: w, status: r.status } : null;
+    return w ? { word: w, status: r.status, responseMs: (typeof r.responseMs === 'number' ? r.responseMs : null) } : null;
   }).filter(Boolean);
 
   quiz = {
@@ -247,6 +249,8 @@ function renderQuestion() {
   quiz.answered = false;
   quiz.lastChoiceId = null;
   quiz.lastStatus = null;
+  quiz.lastResponseMs = null;
+  quiz.questionShownAt = Date.now();
   quiz.synExpanded = false;
   quiz.posHintRevealed = false;
   quiz.undoSnapshot = null;
@@ -361,6 +365,8 @@ function handleAnswer(choiceId, isPass) {
   const target = quiz.questions[quiz.index];
   const status = isPass ? 'pass' : (choiceId === target.id ? 'correct' : 'wrong');
   const isCorrect = (status === 'correct');
+  const responseMs = quiz.questionShownAt ? Math.min(60000, Math.max(0, Date.now() - quiz.questionShownAt)) : null;
+  const isSlowAnswer = isCorrect && typeof responseMs === 'number' && responseMs > getInstantThresholdMs();
 
   // 取り消し（巻き戻し）用スナップショットを保存
   const todayKey = formatDateKey(new Date());
@@ -385,6 +391,7 @@ function handleAnswer(choiceId, isPass) {
   quiz.answered = true;
   quiz.lastChoiceId = isPass ? null : choiceId;
   quiz.lastStatus = status;
+  quiz.lastResponseMs = responseMs;
   quiz.memoryHidden = false;
   updateMemoryUI();
 
@@ -404,9 +411,17 @@ function handleAnswer(choiceId, isPass) {
   const s = getWordStat(target.id);
   s.attempts += 1;
   s.lastAnsweredAt = Date.now();
+  if (typeof responseMs === 'number') {
+    s.lastResponseMs = responseMs;
+  }
   if (isCorrect) {
     s.correct += 1;
     s.streak += 1;
+    if (typeof responseMs === 'number') {
+      if (typeof s.bestResponseMs !== 'number' || responseMs < s.bestResponseMs) {
+        s.bestResponseMs = responseMs;
+      }
+    }
     quiz.correctCount += 1;
     quiz.streak += 1;
     if (reviewIds.includes(target.id)) {
@@ -425,7 +440,7 @@ function handleAnswer(choiceId, isPass) {
   storageSet(KEYS.STATS, stats);
   recordDailyAnswer();
 
-  quiz.results.push({ word: target, status });
+  quiz.results.push({ word: target, status, responseMs });
   persistQuizSession();
 
   if (isCorrect) {
@@ -458,6 +473,10 @@ function handleAnswer(choiceId, isPass) {
   if (progFill) progFill.style.width = `${((quiz.index + 1) / quiz.questions.length) * 100}%`;
 
   if (settings.smartMode && isCorrect) {
+    if (isSlowAnswer) {
+      const secTxt = formatResponseSec(responseMs);
+      showToast(settings.requireInstantForAcquired ? `悩んで正解（${secTxt}・未習得）` : `悩んで正解（${secTxt}）`);
+    }
     const delay = Number(settings.smartDelay) || 500;
     smartTimer = setTimeout(() => {
       smartTimer = null;
@@ -500,6 +519,8 @@ function undoLastAnswer() {
   quiz.answered = false;
   quiz.lastChoiceId = null;
   quiz.lastStatus = null;
+  quiz.lastResponseMs = null;
+  quiz.questionShownAt = Date.now();
   quiz.synExpanded = false;
   quiz.memoryHidden = false;
 
@@ -580,7 +601,19 @@ function showFeedback(target, status) {
 
   if (judge) {
     judge.className = 'judge-banner ' + status;
-    const label = status === 'correct' ? '○ 正解' : (status === 'pass' ? '— パス（復習に追加）' : '× 不正解');
+    const ms = quiz ? quiz.lastResponseMs : null;
+    const secTxt = formatResponseSec(ms);
+    let label = '× 不正解';
+    if (status === 'correct') {
+      if (typeof ms === 'number') {
+        const isSlow = ms > getInstantThresholdMs();
+        label = isSlow ? `○ 悩んで正解（${secTxt}）` : `○ 即答（${secTxt}）`;
+      } else {
+        label = '○ 正解';
+      }
+    } else if (status === 'pass') {
+      label = '— パス（復習に追加）';
+    }
     judge.innerHTML = `<span>${label}</span><span style="font-size:14px;">${escapeHtml(target.word)}</span>`;
   }
   if (statLatest) statLatest.textContent = `累計 ${formatStatShort(target.id)}`;
@@ -679,7 +712,7 @@ function renderResultItems() {
           <div class="cr-word">
             <span style="margin-right:6px;">${symbol}</span>${escapeHtml(w.word)}<span class="cr-pos">${escapeHtml(w.pos)}</span>
           </div>
-          <div class="cr-meaning">${escapeHtml(w.meaning)}（累計 ${formatStatShort(w.id)}）</div>
+          <div class="cr-meaning">${escapeHtml(w.meaning)}（累計 ${formatStatShort(w.id)}${typeof r.responseMs === 'number' ? (r.status === 'correct' && r.responseMs > getInstantThresholdMs() ? `・遅め ${formatResponseSec(r.responseMs)}` : `・${formatResponseSec(r.responseMs)}`) : ''}）</div>
         </div>
         <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(w.word)}" aria-label="発音" style="width:32px;height:32px;">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>

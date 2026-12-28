@@ -69,6 +69,10 @@
               <span>習得済みだけ復習</span>
               <span class="sub" id="label-acquired-count">0語</span>
             </button>
+            <button type="button" class="wide-select-btn" id="btn-level-slow">
+              <span>反応が遅い単語だけ復習</span>
+              <span class="sub" id="label-slow-count">0語</span>
+            </button>
             <button type="button" class="wide-select-btn" id="btn-level-bookmark">
               <span>★ブックマークだけ出題</span>
               <span class="sub" id="label-bookmark-count">0語</span>
@@ -111,6 +115,24 @@
         </div>
         <div class="setting-row">
           <div>
+            <div class="setting-label">即答できた時だけ習得済みにする</div>
+            <div class="setting-desc" id="instant-rule-desc">3秒以内の正解のみ習得済み（悩んで正解は未習得のまま）</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-require-instant">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">即答の基準時間</div>
+          <div class="chip-row" id="instant-threshold-row">
+            <button type="button" class="chip" data-sec="2">2秒</button>
+            <button type="button" class="chip" data-sec="3">3秒</button>
+            <button type="button" class="chip" data-sec="5">5秒</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
             <div class="setting-label">覚えた単語を出題から除外する</div>
             <div class="setting-desc" id="mastered-count-desc">覚えた単語：0語</div>
           </div>
@@ -136,13 +158,20 @@
           </div>
         </div>
 
-        <div class="setting-row">
+        <div class="setting-row col">
           <div class="setting-label">問題数</div>
           <div class="chip-row" id="question-count-row">
             <button type="button" class="chip" data-count="5">5問</button>
             <button type="button" class="chip" data-count="10">10問</button>
             <button type="button" class="chip" data-count="20">20問</button>
+            <button type="button" class="chip" data-count="30">30問</button>
+            <button type="button" class="chip" data-count="50">50問</button>
             <button type="button" class="chip" data-count="all">全問</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:2px;">
+            <span style="font-size:12px;color:var(--text-sub);font-weight:700;flex-shrink:0;">自由入力</span>
+            <input type="number" inputmode="numeric" id="input-custom-question-count" min="1" placeholder="例: 75（自由な問数）" style="padding:7px 10px;font-size:14px;max-width:190px;">
+            <span style="font-size:12px;color:var(--text-sub);font-weight:700;">問</span>
           </div>
         </div>
 
@@ -620,6 +649,7 @@
             <option value="all">状態：すべて</option>
             <option value="acquired">習得済み（正解済み）のみ</option>
             <option value="unacquired">未習得（未正解・間違い）のみ</option>
+            <option value="slow">反応が遅い（悩んで正解）のみ</option>
             <option value="weak">苦手・復習のみ</option>
             <option value="bookmark">★ブックマークのみ</option>
             <option value="mastered">覚えた除外のみ</option>
@@ -631,6 +661,7 @@
             <option value="rate-asc">正答率低い順</option>
             <option value="unseen">未出題優先</option>
             <option value="oldest">最終回答が古い順</option>
+            <option value="slowest">回答時間が遅い順</option>
           </select>
         </div>
         <div class="vocab-toolbar">

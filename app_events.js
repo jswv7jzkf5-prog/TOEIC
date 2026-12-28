@@ -49,6 +49,7 @@ function bindEvents() {
   on('btn-level-due', 'click', () => { settings.levelKey = 'due'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
   on('btn-level-review', 'click', () => { settings.levelKey = 'review'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
   on('btn-level-acquired', 'click', () => { settings.levelKey = 'acquired'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
+  on('btn-level-slow', 'click', () => { settings.levelKey = 'slow'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
   on('btn-level-bookmark', 'click', () => { settings.levelKey = 'bookmark'; storageSet(KEYS.SETTINGS, settings); renderHome(); });
 
   on('input-range-start', 'input', (e) => { settings.rangeStart = e.target.value; storageSet(KEYS.SETTINGS, settings); renderHome(); });
@@ -66,10 +67,30 @@ function bindEvents() {
   };
   bindChipRow('pos-filter-row', 'pos', 'posFilter', false);
   bindChipRow('quiz-type-row', 'type', 'quizType', false);
-  bindChipRow('question-count-row', 'count', 'questionCount', false);
+  bindChipRow('question-count-row', 'count', 'questionCount', false, () => {
+    const inp = document.getElementById('input-custom-question-count');
+    if (inp) inp.value = '';
+    renderHome();
+  });
+  on('input-custom-question-count', 'input', (e) => {
+    const raw = e.target.value.trim();
+    if (!raw) {
+      settings.questionCount = '10';
+      storageSet(KEYS.SETTINGS, settings);
+      renderHome();
+      return;
+    }
+    const n = Math.floor(Number(raw));
+    if (!isNaN(n) && n >= 1) {
+      settings.questionCount = String(n);
+      storageSet(KEYS.SETTINGS, settings);
+      renderHome();
+    }
+  });
   bindChipRow('sort-order-row', 'order', 'sortOrder', false);
   bindChipRow('speech-rate-row', 'rate', 'speechRate', true);
   bindChipRow('smart-delay-row', 'delay', 'smartDelay', true);
+  bindChipRow('instant-threshold-row', 'sec', 'instantThresholdSec', true);
   bindChipRow('audio-gap-row', 'gap', 'audioGap', true, syncAudioSettingsUI);
 
   const bindToggle = (id, key, extraFn) => {
@@ -80,6 +101,7 @@ function bindEvents() {
     });
   };
   bindToggle('toggle-home-exclude-acquired', 'excludeAcquired', renderHome);
+  bindToggle('toggle-home-require-instant', 'requireInstantForAcquired', renderHome);
   bindToggle('toggle-home-exclude-mastered', 'excludeMastered', renderHome);
   bindToggle('toggle-home-autospeak', 'autoSpeak');
   bindToggle('toggle-home-sound', 'soundOn', syncQuizTopToggles);

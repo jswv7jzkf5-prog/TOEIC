@@ -83,6 +83,8 @@ function getFilteredWordsForHome() {
       pool = words.filter(w => revSet.has(w.id));
     } else if (settings.levelKey === 'acquired') {
       pool = words.filter(w => isAcquiredWord(w.id));
+    } else if (settings.levelKey === 'slow') {
+      pool = words.filter(w => isSlowWord(w.id));
     } else if (settings.levelKey === 'bookmark') {
       const bmSet = new Set(bookmarkedIds);
       pool = words.filter(w => bmSet.has(w.id));
@@ -116,7 +118,7 @@ function getFilteredWordsForHome() {
     pool = pool.filter(w => normalizePos(w.pos) === settings.posFilter);
   }
 
-  const skipExcludeAcquired = (settings.mode === 'level' && (settings.levelKey === 'acquired' || settings.levelKey === 'due'));
+  const skipExcludeAcquired = (settings.mode === 'level' && (settings.levelKey === 'acquired' || settings.levelKey === 'due' || settings.levelKey === 'slow'));
   if (!rangeError && settings.excludeAcquired && !skipExcludeAcquired) {
     pool = pool.filter(w => !isAcquiredWord(w.id));
   }
@@ -204,16 +206,19 @@ function renderHome() {
   const btnDue = document.getElementById('btn-level-due');
   const btnRev = document.getElementById('btn-level-review');
   const btnAcq = document.getElementById('btn-level-acquired');
+  const btnSlow = document.getElementById('btn-level-slow');
   const btnBm = document.getElementById('btn-level-bookmark');
   const lblAll = document.getElementById('label-all-count');
   const lblDue = document.getElementById('label-due-count');
   const lblRev = document.getElementById('label-review-count');
   const lblAcq = document.getElementById('label-acquired-count');
+  const lblSlow = document.getElementById('label-slow-count');
   const lblBm = document.getElementById('label-bookmark-count');
 
   const validDueCount = words.filter(w => isDueForReview(w.id) && (!settings.excludeMastered || !masterSet.has(w.id))).length;
   const validRevCount = words.filter(w => reviewIds.includes(w.id)).length;
   const validAcqCount = words.filter(w => isAcquiredWord(w.id)).length;
+  const validSlowCount = words.filter(w => isSlowWord(w.id)).length;
   const validBmCount = words.filter(w => bookmarkedIds.includes(w.id)).length;
   const validMasterCount = words.filter(w => masterSet.has(w.id)).length;
 
@@ -221,15 +226,23 @@ function renderHome() {
   if (btnDue) btnDue.classList.toggle('active', settings.levelKey === 'due');
   if (btnRev) btnRev.classList.toggle('active', settings.levelKey === 'review');
   if (btnAcq) btnAcq.classList.toggle('active', settings.levelKey === 'acquired');
+  if (btnSlow) btnSlow.classList.toggle('active', settings.levelKey === 'slow');
   if (btnBm) btnBm.classList.toggle('active', settings.levelKey === 'bookmark');
   if (lblAll) lblAll.textContent = `${words.length}語`;
   if (lblDue) lblDue.textContent = `${validDueCount}語`;
   if (lblRev) lblRev.textContent = `${validRevCount}語`;
   if (lblAcq) lblAcq.textContent = `${validAcqCount}語`;
+  if (lblSlow) lblSlow.textContent = `${validSlowCount}語`;
   if (lblBm) lblBm.textContent = `${validBmCount}語`;
 
   const acqDesc = document.getElementById('acquired-count-desc');
   if (acqDesc) acqDesc.textContent = `未習得のみ出題（習得済み：${validAcqCount}語）`;
+
+  const instantDesc = document.getElementById('instant-rule-desc');
+  if (instantDesc) {
+    const sec = Number(settings.instantThresholdSec) || 3;
+    instantDesc.textContent = `${sec}秒以内の正解のみ習得済み（悩んで正解：${validSlowCount}語）`;
+  }
 
   const masterDesc = document.getElementById('mastered-count-desc');
   if (masterDesc) masterDesc.textContent = `覚えた単語：${validMasterCount}語`;
@@ -243,14 +256,22 @@ function renderHome() {
   // チップ選択状態
   document.querySelectorAll('#pos-filter-row .chip').forEach(c => c.classList.toggle('active', c.dataset.pos === settings.posFilter));
   document.querySelectorAll('#quiz-type-row .chip').forEach(c => c.classList.toggle('active', c.dataset.type === settings.quizType));
-  document.querySelectorAll('#question-count-row .chip').forEach(c => c.classList.toggle('active', c.dataset.count === String(settings.questionCount)));
+  const qCountStr = String(settings.questionCount);
+  const presetCounts = ['5', '10', '20', '30', '50', 'all'];
+  document.querySelectorAll('#question-count-row .chip').forEach(c => c.classList.toggle('active', c.dataset.count === qCountStr));
+  const customCountInput = document.getElementById('input-custom-question-count');
+  if (customCountInput && document.activeElement !== customCountInput) {
+    customCountInput.value = presetCounts.includes(qCountStr) ? '' : qCountStr;
+  }
   document.querySelectorAll('#sort-order-row .chip').forEach(c => c.classList.toggle('active', c.dataset.order === settings.sortOrder));
   document.querySelectorAll('#speech-rate-row .chip').forEach(c => c.classList.toggle('active', Number(c.dataset.rate) === Number(settings.speechRate)));
   document.querySelectorAll('#smart-delay-row .chip').forEach(c => c.classList.toggle('active', Number(c.dataset.delay) === Number(settings.smartDelay)));
+  document.querySelectorAll('#instant-threshold-row .chip').forEach(c => c.classList.toggle('active', Number(c.dataset.sec) === Number(settings.instantThresholdSec)));
 
   // トグル同期
   const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = !!val; };
   setChk('toggle-home-exclude-acquired', settings.excludeAcquired);
+  setChk('toggle-home-require-instant', settings.requireInstantForAcquired);
   setChk('toggle-home-exclude-mastered', settings.excludeMastered);
   setChk('toggle-home-autospeak', settings.autoSpeak);
   setChk('toggle-home-sound', settings.soundOn);
@@ -288,9 +309,10 @@ function renderHome() {
       startBtn.textContent = '条件に合う単語がありません';
     } else {
       startBtn.disabled = false;
+      const reqCnt = Math.max(1, Math.floor(Number(settings.questionCount) || 10));
       const cnt = settings.questionCount === 'all'
         ? pool.length
-        : Math.min(Number(settings.questionCount), pool.length);
+        : Math.min(reqCnt, pool.length);
       startBtn.textContent = `クイズを開始（${cnt}問）`;
     }
   }

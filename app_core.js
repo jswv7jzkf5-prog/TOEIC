@@ -23,11 +23,13 @@ const KEYS = {
 
 const DEFAULT_SETTINGS = {
   mode: 'level',          // 'level' | 'range'
-  levelKey: 'all',        // '0','1'... | 'all' | 'due' | 'review' | 'acquired' | 'bookmark'
+  levelKey: 'all',        // '0','1'... | 'all' | 'due' | 'review' | 'acquired' | 'slow' | 'bookmark'
   rangeStart: 1,
   rangeEnd: 100,
   posFilter: 'all',       // 'all' | 'verb' | 'noun' | 'adj' | 'other'
   excludeAcquired: true,
+  requireInstantForAcquired: true,
+  instantThresholdSec: 3, // 2 | 3 | 5
   excludeMastered: true,
   quizType: 'en2ja',      // 'en2ja' | 'ja2en' | 'random' | 'cloze' | 'listening'
   questionCount: '10',    // '5' | '10' | '20' | 'all'
@@ -493,10 +495,31 @@ function getWordStat(id) {
   return s;
 }
 
+function getInstantThresholdMs() {
+  return (Number(settings.instantThresholdSec) || 3) * 1000;
+}
+
+function formatResponseSec(ms) {
+  if (typeof ms !== 'number' || isNaN(ms)) return '';
+  return `${(ms / 1000).toFixed(1)}秒`;
+}
+
+// 正解したものの基準時間より遅かった（悩んで正解）判定
+function isSlowWord(wordId) {
+  const s = getWordStat(wordId);
+  if (s.correct <= 0 || s.streak <= 0 || reviewIds.includes(wordId)) return false;
+  if (typeof s.lastResponseMs !== 'number') return false;
+  return s.lastResponseMs > getInstantThresholdMs();
+}
+
 // 正解済み・直近正解かつ復習リスト外の自動「習得済み」判定
 function isAcquiredWord(wordId) {
   const s = getWordStat(wordId);
-  return s.correct > 0 && s.streak > 0 && !reviewIds.includes(wordId);
+  if (!(s.correct > 0 && s.streak > 0 && !reviewIds.includes(wordId))) return false;
+  if (settings.requireInstantForAcquired && typeof s.lastResponseMs === 'number') {
+    return s.lastResponseMs <= getInstantThresholdMs();
+  }
+  return true;
 }
 
 // 忘却曲線ベース：今日の復習（期限切れ）判定
