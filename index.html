@@ -674,6 +674,7 @@
             <option value="slow">△ 時間かけて解けた（遅め）のみ</option>
             <option value="wrong">× 解けなかった（間違い・復習）のみ</option>
             <option value="unseen">・未出題のみ</option>
+            <option value="phonetic-check">発音：要確認・未取得のみ</option>
             <option value="acquired">習得済みのみ</option>
             <option value="unacquired">未習得のみ</option>
             <option value="weak">苦手・低正答率のみ</option>
@@ -694,7 +695,8 @@
           <button type="button" class="btn-sm primary" id="btn-vocab-add">＋ 単語を追加</button>
           <button type="button" class="btn-sm" id="btn-csv-import-open">CSVインポート</button>
           <button type="button" class="btn-sm" id="btn-csv-export">CSVエクスポート</button>
-          <button type="button" class="btn-sm" id="btn-vocab-fetch-phonetics">発音記号を一括取得</button>
+          <button type="button" class="btn-sm" id="btn-vocab-fetch-phonetics">発音：未取得を取得</button>
+          <button type="button" class="btn-sm" id="btn-vocab-verify-phonetics">発音を高精度再検証</button>
         </div>
       </section>
 
@@ -785,11 +787,12 @@
         <input type="text" id="edit-word-en" placeholder="例: acquire" required>
       </div>
       <div class="form-group">
-        <label for="edit-word-phonetic">発音記号（空欄のまま保存でも自動取得）</label>
+        <label for="edit-word-phonetic">発音記号（空欄保存でも品詞照合・米音優先で自動取得）</label>
         <div class="input-with-btn">
           <input type="text" id="edit-word-phonetic" placeholder="例: /əˈkwaɪər/">
-          <button type="button" class="btn-sm" id="btn-fetch-phonetic" style="flex-shrink:0;">自動取得</button>
+          <button type="button" class="btn-sm" id="btn-fetch-phonetic" style="flex-shrink:0;">高精度取得</button>
         </div>
+        <div class="phonetic-candidates-box hidden" id="edit-phonetic-candidates"></div>
       </div>
       <div class="form-group">
         <label for="edit-word-meaning">意味</label>

@@ -2271,3 +2271,136 @@ input:focus, select:focus, textarea:focus {
   outline: 2.5px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* =========================================
+   発音記号 精度バッジ & 候補比較UI
+   ========================================= */
+.ph-badge {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.25;
+  padding: 1px 5px;
+  border-radius: 99px;
+  margin-left: 4px;
+  vertical-align: middle;
+  border: 1px solid var(--border-strong);
+  color: var(--text-sub);
+  background: var(--surface-2);
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+  letter-spacing: 0.01em;
+}
+
+.ph-badge.is-high {
+  color: var(--correct);
+  background: var(--correct-bg);
+  border-color: var(--correct-border);
+}
+
+.ph-badge.is-mid {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.ph-badge.is-low,
+.ph-badge.is-uk,
+.ph-badge.is-legacy {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: var(--warn);
+}
+
+.ph-badge.is-phrase {
+  color: var(--pass);
+  background: var(--pass-bg);
+  border-color: var(--pass-border);
+}
+
+.ph-badge.empty {
+  display: none;
+}
+
+[data-contrast="high"] .ph-badge {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--text);
+}
+
+.phonetic-candidates-box {
+  margin-top: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ph-cand-header {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-sub);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ph-cand-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  text-align: left;
+}
+
+.ph-cand-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ph-cand-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ph-cand-ipa {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+  font-family: "Lucida Sans Unicode", "Segoe UI", "Noto Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.ph-cand-meta {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-sub);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ph-cand-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ph-cand-empty {
+  font-size: 12px;
+  color: var(--text-sub);
+  text-align: center;
+  padding: 6px;
+}

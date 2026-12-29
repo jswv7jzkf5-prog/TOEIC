@@ -614,7 +614,8 @@ function bindEvents() {
     vocabState.limit = 50;
     renderVocab();
   });
-  on('btn-vocab-fetch-phonetics', 'click', runBulkFetchPhonetics);
+  on('btn-vocab-fetch-phonetics', 'click', () => runBulkFetchPhonetics(false));
+  on('btn-vocab-verify-phonetics', 'click', () => runBulkFetchPhonetics(true));
 
   on('vocab-list', 'click', (e) => {
     const bmBtn = e.target.closest('[data-vocab-bm]');
@@ -668,6 +669,8 @@ function bindEvents() {
       document.getElementById('edit-word-id').value = w.id;
       document.getElementById('edit-word-en').value = w.word;
       document.getElementById('edit-word-phonetic').value = getWordPhonetic(w);
+      const editCand = document.getElementById('edit-phonetic-candidates');
+      if (editCand) { editCand.classList.add('hidden'); editCand.innerHTML = ''; }
       document.getElementById('edit-word-meaning').value = w.meaning;
       document.getElementById('edit-word-pos').value = w.pos;
       document.getElementById('edit-word-ex').value = w.example;
@@ -702,6 +705,8 @@ function bindEvents() {
     document.getElementById('edit-word-id').value = getMaxWordId() + 1;
     document.getElementById('edit-word-en').value = '';
     document.getElementById('edit-word-phonetic').value = '';
+    const addCand = document.getElementById('edit-phonetic-candidates');
+    if (addCand) { addCand.classList.add('hidden'); addCand.innerHTML = ''; }
     document.getElementById('edit-word-meaning').value = '';
     document.getElementById('edit-word-pos').value = '動詞';
     document.getElementById('edit-word-ex').value = '';
@@ -711,22 +716,82 @@ function bindEvents() {
 
   on('btn-fetch-phonetic', 'click', async () => {
     const wordInp = document.getElementById('edit-word-en');
+    const posInp = document.getElementById('edit-word-pos');
+    const meanInp = document.getElementById('edit-word-meaning');
     const phInp = document.getElementById('edit-word-phonetic');
+    const candBox = document.getElementById('edit-phonetic-candidates');
     const btn = document.getElementById('btn-fetch-phonetic');
     const wVal = wordInp ? wordInp.value.trim() : '';
+    const pVal = posInp ? posInp.value.trim() : '';
+    const mVal = meanInp ? meanInp.value.trim() : '';
     if (!wVal) {
       showToast('先に英単語を入力してください');
       return;
     }
-    if (btn) { btn.disabled = true; btn.textContent = '取得中...'; }
-    const ph = await fetchPhoneticOnline(wVal, true);
-    if (btn) { btn.disabled = false; btn.textContent = '自動取得'; }
-    if (ph) {
-      if (phInp) phInp.value = ph;
-      showToast(`発音記号を取得しました：${ph}`);
-    } else {
-      showToast('発音記号が見つかりませんでした（手入力も可能です）');
+    if (btn) { btn.disabled = true; btn.textContent = '照合中...'; }
+    if (candBox) {
+      candBox.classList.remove('hidden');
+      candBox.innerHTML = '<div class="ph-cand-empty">内蔵US辞書 / Wiktionary / DictAPI / CMUdict を照合中...</div>';
     }
+    try {
+      const res = await fetchPhoneticOnline(wVal, true, pVal, mVal, { mode: 'deep', returnCandidates: true });
+      if (btn) { btn.disabled = false; btn.textContent = '高精度取得'; }
+      const best = res && res.best;
+      const cands = (res && Array.isArray(res.candidates)) ? res.candidates : [];
+      if (best && best.ipa) {
+        if (phInp) phInp.value = best.ipa;
+        showToast(`最有力候補をセット：${best.ipa}`);
+      } else {
+        showToast('発音記号が見つかりませんでした（手入力も可能です）');
+      }
+      if (candBox) {
+        if (cands.length === 0) {
+          candBox.innerHTML = '<div class="ph-cand-empty">候補が見つかりませんでした。手入力して保存できます。</div>';
+        } else {
+          const curVal = phInp ? phInp.value.trim() : '';
+          candBox.innerHTML =
+            `<div class="ph-cand-header"><span>候補比較（${cands.length}件・タップで適用）</span></div>` +
+            cands.map(c => {
+              const bInfo = getPhoneticBadgeInfo(c);
+              const sel = (c.ipa === curVal) ? ' is-selected' : '';
+              const playBtn = c.audioUrl
+                ? `<button type="button" class="icon-btn" data-ph-audio="${escapeHtml(c.audioUrl)}" data-ph-word="${escapeHtml(wVal)}" title="米音サンプル再生" style="width:28px;height:28px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></button>`
+                : '';
+              return `<div class="ph-cand-item${sel}" data-pick-ipa="${escapeHtml(c.ipa)}">
+                <div class="ph-cand-main">
+                  <div class="ph-cand-ipa">${escapeHtml(c.ipa)}</div>
+                  <div class="ph-cand-meta">
+                    <span class="ph-badge ${bInfo.cls}" style="margin-left:0;">${escapeHtml(bInfo.text || 'US')}</span>
+                    <span>${escapeHtml(c.note || c.src)}</span>
+                  </div>
+                </div>
+                <div class="ph-cand-actions">${playBtn}</div>
+              </div>`;
+            }).join('');
+        }
+      }
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = '高精度取得'; }
+      if (candBox) candBox.innerHTML = '<div class="ph-cand-empty">取得に失敗しました。少し待ってから再試行してね。</div>';
+      showToast('通信エラーまたは制限により取得できませんでした');
+    }
+  });
+
+  on('edit-phonetic-candidates', 'click', (e) => {
+    const audioBtn = e.target.closest('[data-ph-audio]');
+    if (audioBtn) {
+      e.stopPropagation();
+      playPhoneticAudioUrl(audioBtn.dataset.phAudio, audioBtn.dataset.phWord);
+      return;
+    }
+    const item = e.target.closest('[data-pick-ipa]');
+    if (!item) return;
+    const phInp = document.getElementById('edit-word-phonetic');
+    if (phInp) phInp.value = item.dataset.pickIpa;
+    document.querySelectorAll('#edit-phonetic-candidates .ph-cand-item').forEach(el => {
+      el.classList.toggle('is-selected', el === item);
+    });
+    showToast(`適用：${item.dataset.pickIpa}`);
   });
 
   on('btn-save-word', 'click', () => {
@@ -754,7 +819,16 @@ function bindEvents() {
     deletedIds = deletedIds.filter(d => d !== id);
 
     if (phonetic) {
-      phoneticCache[normalizePhoneticKey(word)] = phonetic;
+      phoneticCache[getPhoneticCacheKey(word, pos)] = {
+        ipa: phonetic,
+        src: 'manual',
+        dialect: 'US',
+        confidence: 'high',
+        pos: getPrimaryPos(pos),
+        note: '手動/候補選択',
+        audioUrl: '',
+        checkedAt: Date.now()
+      };
       storageSet(KEYS.PHONETICS, phoneticCache);
     }
 
@@ -766,19 +840,17 @@ function bindEvents() {
     renderVocab();
     showToast('単語を保存しました');
 
-    // 発音記号が空欄だった場合はバックグラウンドで自動取得して反映
+    // 発音記号が空欄だった場合はバックグラウンドで高精度自動取得（品詞・意味照合）
     if (!phonetic) {
-      fetchPhoneticOnline(word, false).then(fetchedPh => {
+      fetchPhoneticOnline(word, true, pos, meaning, { mode: 'deep' }).then(fetchedPh => {
         if (!fetchedPh) return;
         const targetCw = customWords.find(cw => cw.id === id);
         if (targetCw && !targetCw.phonetic) {
-          targetCw.phonetic = fetchedPh;
-          storageSet(KEYS.CUSTOM_WORDS, customWords);
           rebuildWordsList();
           renderVocab();
           showToast(`発音記号を自動設定しました：${fetchedPh}`);
         }
-      });
+      }).catch(() => {});
     }
   });
 

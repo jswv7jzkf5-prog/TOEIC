@@ -167,6 +167,8 @@ function getVocabFilteredList() {
       if (cat !== 'wrong') return false;
     } else if (vocabState.flag === 'unseen') {
       if (cat !== 'unseen') return false;
+    } else if (vocabState.flag === 'phonetic-check') {
+      if (!needsPhoneticReverify(w)) return false;
     } else if (vocabState.flag === 'acquired') {
       if (!isAcquiredWord(w.id)) return false;
     } else if (vocabState.flag === 'unacquired') {
@@ -322,42 +324,68 @@ function renderVocab() {
   }
 }
 
-async function runBulkFetchPhonetics() {
-  const btn = document.getElementById('btn-vocab-fetch-phonetics');
+async function runBulkFetchPhonetics(verifyMode) {
+  const btnFetch = document.getElementById('btn-vocab-fetch-phonetics');
+  const btnVerify = document.getElementById('btn-vocab-verify-phonetics');
+  const activeBtn = verifyMode ? btnVerify : btnFetch;
+  const resetLabels = () => {
+    if (btnFetch) { btnFetch.disabled = false; btnFetch.textContent = '発音：未取得を取得'; }
+    if (btnVerify) { btnVerify.disabled = false; btnVerify.textContent = '発音を高精度再検証'; }
+  };
+
   if (bulkPhoneticRunning) {
     bulkPhoneticRunning = false;
-    if (btn) btn.textContent = '発音記号を一括取得';
+    resetLabels();
     showToast('発音記号の取得を停止しました');
     return;
   }
 
   const { filtered } = getVocabFilteredList();
-  const targets = filtered.filter(w => !getWordPhonetic(w));
+  const targets = verifyMode
+    ? filtered.filter(w => needsPhoneticReverify(w))
+    : filtered.filter(w => !getWordPhonetic(w));
+
   if (targets.length === 0) {
-    showToast('表示中の単語はすべて発音記号が取得済みです');
+    showToast(verifyMode ? '再検証が必要な単語はありません（高精度取得済）' : '表示中の単語はすべて発音記号が取得済みです');
     return;
   }
 
   bulkPhoneticRunning = true;
-  let fetched = 0;
+  if (verifyMode && btnFetch) btnFetch.disabled = true;
+  if (!verifyMode && btnVerify) btnVerify.disabled = true;
+  let updated = 0;
   let done = 0;
-  showToast(`未取得 ${targets.length}語の発音記号を取得中...`);
+  let rateLimited = false;
+  showToast(verifyMode ? `${targets.length}語を高精度再検証中（Wiktionary/DictAPI/CMUdict）...` : `未取得 ${targets.length}語の発音記号を取得中...`);
 
   for (let i = 0; i < targets.length; i++) {
     if (!bulkPhoneticRunning) break;
     const w = targets[i];
     done++;
-    if (btn) btn.textContent = `取得停止（${done}/${targets.length}）`;
-    const ph = await fetchPhoneticOnline(w.word, false);
-    if (ph) fetched++;
+    if (activeBtn) activeBtn.textContent = `停止（${done}/${targets.length}）`;
+    try {
+      const ph = await fetchPhoneticOnline(w.word, !!verifyMode, w.pos, w.meaning, {
+        mode: verifyMode ? 'deep' : 'fast'
+      });
+      if (ph) updated++;
+    } catch (e) {
+      if (e && e.isRateLimit) {
+        rateLimited = true;
+        break;
+      }
+    }
     if (bulkPhoneticRunning && i + 1 < targets.length) {
-      await new Promise(r => setTimeout(r, 280));
+      await new Promise(r => setTimeout(r, verifyMode ? 450 : 320));
     }
   }
 
   bulkPhoneticRunning = false;
-  if (btn) btn.textContent = '発音記号を一括取得';
-  showToast(`発音記号を ${fetched}語 取得しました`);
+  resetLabels();
+  if (rateLimited) {
+    showToast(`通信制限のため中断（${updated}語更新）。少し待ってから再開してね`);
+  } else {
+    showToast(`発音記号を ${updated}語 ${verifyMode ? '再検証・更新' : '取得'}しました`);
+  }
 }
 
 // RFC4180準拠 CSVパーサ

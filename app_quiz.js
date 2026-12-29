@@ -252,16 +252,10 @@ function setQuizPhoneticDisplay(w, allowShow) {
   const el = document.getElementById('quiz-phonetic-text');
   if (!el) return;
   if (!allowShow || !w) {
-    el.classList.add('hidden');
-    el.textContent = '';
-    el.removeAttribute('data-phonetic-word');
+    applyPhoneticBlockElement(el, null);
     return;
   }
-  const ph = getWordPhonetic(w);
-  el.dataset.phoneticWord = normalizePhoneticKey(w.word);
-  el.textContent = ph;
-  el.classList.toggle('hidden', !ph);
-  if (!ph) ensurePhoneticForWord(w);
+  applyPhoneticBlockElement(el, w);
 }
 
 function handleWritingSubmit() {

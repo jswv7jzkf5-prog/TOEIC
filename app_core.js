@@ -5,7 +5,7 @@
 /* =========================================================
    1. ストレージキー & デフォルト設定
    ========================================================= */
-const BACKUP_SCHEMA_VERSION = 2;
+const BACKUP_SCHEMA_VERSION = 3;
 
 const KEYS = {
   CUSTOM_WORDS: 'toeic_custom_words_v2',
@@ -647,7 +647,31 @@ function showToast(msg, isStreak) {
   }, 2200);
 }
 
-// Web Speech API 英語発音
+// Web Speech API 英語発音（米音 en-US 優先選択）
+function pickPreferredUsVoice(voices) {
+  if (!Array.isArray(voices) || voices.length === 0) return null;
+  const preferredNames = [
+    'Google US English', 'Samantha', 'Ava', 'Allison', 'Aaron', 'Nicky',
+    'Microsoft Aria', 'Microsoft Jenny', 'Microsoft Guy', 'Alex', 'Zoe', 'Evan'
+  ];
+  const usVoices = voices.filter(v => {
+    const lang = String(v.lang || '').replace('_', '-').toLowerCase();
+    return lang === 'en-us';
+  });
+  for (let i = 0; i < preferredNames.length; i++) {
+    const pName = preferredNames[i].toLowerCase();
+    const hit = usVoices.find(v => String(v.name || '').toLowerCase().includes(pName));
+    if (hit) return hit;
+  }
+  if (usVoices.length > 0) return usVoices[0];
+  // en-GB / en-AU / en-IE / en-IN を避け、他 en-CA 等を次点にする
+  const nonUk = voices.find(v => {
+    const lang = String(v.lang || '').replace('_', '-').toLowerCase();
+    return lang.startsWith('en-') && !/^en-(gb|au|nz|ie|in|za|sg)/.test(lang);
+  });
+  return nonUk || voices.find(v => String(v.lang || '').toLowerCase().startsWith('en')) || null;
+}
+
 function speakEnglish(text, notifyUnsupported) {
   if (!text) return;
   if (!('speechSynthesis' in window)) {
@@ -660,11 +684,27 @@ function speakEnglish(text, notifyUnsupported) {
     utter.lang = 'en-US';
     utter.rate = Number(settings.speechRate) || 1.0;
     const voices = window.speechSynthesis.getVoices();
-    const enVoice = voices.find(v => v.lang === 'en-US') || voices.find(v => v.lang && v.lang.startsWith('en'));
+    const enVoice = pickPreferredUsVoice(voices);
     if (enVoice) utter.voice = enVoice;
     window.speechSynthesis.speak(utter);
   } catch (e) {
     if (notifyUnsupported) showToast('音声を再生できませんでした');
+  }
+}
+
+function playPhoneticAudioUrl(url, fallbackText) {
+  if (!url || !/^https?:\/\//i.test(url)) {
+    speakEnglish(fallbackText, true);
+    return;
+  }
+  try {
+    const audio = new Audio(url);
+    const p = audio.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => speakEnglish(fallbackText, true));
+    }
+  } catch (e) {
+    speakEnglish(fallbackText, true);
   }
 }
 
@@ -769,129 +809,1320 @@ function saveWordNote(id, text) {
 }
 
 /* =========================================================
-   6-B. 発音記号（IPA）管理・自動取得
+   6-B. 発音記号（IPA）高精度エンジン（品詞照合・米音優先・複数ソース交差検証）
    ========================================================= */
+
+// 1) 品詞を詳細に配列抽出（例: "名・動" -> ['noun', 'verb']）
+function parsePosList(posStr) {
+  const raw = String(posStr || '').trim();
+  if (!raw) return [];
+  const lower = raw.toLowerCase();
+  const found = [];
+  const add = (p) => { if (!found.includes(p)) found.push(p); };
+
+  // 先にトークン分割して順序を尊重
+  const tokens = lower.split(/[\/／・,、；;\s（）()\[\]［］]+/).filter(Boolean);
+  tokens.forEach(t => {
+    if (/^(?:vt|vi|v|verb|他動詞|自動詞|動詞|他動|自動|動|他|自)\.?$/.test(t) || t.includes('動詞')) add('verb');
+    else if (/^(?:n|noun|名詞|可算|不可算|複数|名)\.?$/.test(t) || t.includes('名詞')) add('noun');
+    else if (/^(?:adj|a|adjective|形容詞|形容|形)\.?$/.test(t) || t.includes('形容詞')) add('adj');
+    else if (/^(?:adv|adverb|副詞|副)\.?$/.test(t) || t.includes('副詞')) add('adv');
+    else if (/^(?:prep|preposition|前置詞|前)\.?$/.test(t) || t.includes('前置詞')) add('prep');
+    else if (/^(?:conj|conjunction|接続詞|接)\.?$/.test(t) || t.includes('接続詞')) add('conj');
+    else if (/^(?:pron|pronoun|代名詞|代)\.?$/.test(t) || t.includes('代名詞')) add('pron');
+    else if (/^(?:interj|int|interjection|間投詞|感嘆詞|間)\.?$/.test(t)) add('interj');
+  });
+
+  if (found.length === 0) {
+    const basic = normalizePos(raw);
+    if (basic === 'verb' || basic === 'noun' || basic === 'adj') add(basic);
+  }
+  return found;
+}
+
+function getPrimaryPos(posStr) {
+  const list = parsePosList(posStr);
+  return list.length > 0 ? list[0] : '';
+}
+
 function normalizePhoneticKey(wordStr) {
-  return String(wordStr || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return String(wordStr || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/\s+/g, ' ');
+}
+
+function getPhoneticCacheKey(wordStr, posStr) {
+  const wKey = normalizePhoneticKey(wordStr);
+  const p = getPrimaryPos(posStr);
+  return p ? `${wKey}|${p}` : wKey;
+}
+
+// 2) 内蔵 General American (US) IPA 辞書（品詞で発音が変わる同形異音語・TOEIC頻出の英米差・黙字語）
+const CURATED_US_PHONETICS = {
+  // 2音節の名詞/形容詞 vs 動詞 アクセント移動語
+  'record|noun': '/ˈrɛkərd/',      'record|verb': '/rɪˈkɔːrd/',
+  'present|noun': '/ˈprɛzənt/',    'present|adj': '/ˈprɛzənt/',    'present|verb': '/prɪˈzɛnt/',
+  'contract|noun': '/ˈkɑːntrækt/', 'contract|verb': '/kənˈtrækt/',
+  'increase|noun': '/ˈɪnkriːs/',   'increase|verb': '/ɪnˈkriːs/',
+  'decrease|noun': '/ˈdiːkriːs/',  'decrease|verb': '/dɪˈkriːs/',
+  'permit|noun': '/ˈpɜːrmɪt/',     'permit|verb': '/pərˈmɪt/',
+  'refund|noun': '/ˈriːfʌnd/',     'refund|verb': '/rɪˈfʌnd/',
+  'export|noun': '/ˈɛkspɔːrt/',    'export|verb': '/ɪkˈspɔːrt/',
+  'import|noun': '/ˈɪmpɔːrt/',     'import|verb': '/ɪmˈpɔːrt/',
+  'produce|noun': '/ˈproʊduːs/',   'produce|verb': '/prəˈduːs/',
+  'progress|noun': '/ˈprɑːɡrəs/',  'progress|verb': '/prəˈɡrɛs/',
+  'project|noun': '/ˈprɑːdʒɛkt/',  'project|verb': '/prəˈdʒɛkt/',
+  'object|noun': '/ˈɑːbdʒɛkt/',    'object|verb': '/əbˈdʒɛkt/',
+  'subject|noun': '/ˈsʌbdʒɛkt/',   'subject|adj': '/ˈsʌbdʒɛkt/',   'subject|verb': '/səbˈdʒɛkt/',
+  'suspect|noun': '/ˈsʌspɛkt/',    'suspect|adj': '/ˈsʌspɛkt/',    'suspect|verb': '/səˈspɛkt/',
+  'conduct|noun': '/ˈkɑːndʌkt/',   'conduct|verb': '/kənˈdʌkt/',
+  'conflict|noun': '/ˈkɑːnflɪkt/', 'conflict|verb': '/kənˈflɪkt/',
+  'content|noun': '/ˈkɑːntɛnt/',   'content|adj': '/kənˈtɛnt/',    'content|verb': '/kənˈtɛnt/',
+  'contest|noun': '/ˈkɑːntɛst/',   'contest|verb': '/kənˈtɛst/',
+  'convert|noun': '/ˈkɑːnvɜːrt/',  'convert|verb': '/kənˈvɜːrt/',
+  'convict|noun': '/ˈkɑːnvɪkt/',   'convict|verb': '/kənˈvɪkt/',
+  'defect|noun': '/ˈdiːfɛkt/',     'defect|verb': '/dɪˈfɛkt/',
+  'desert|noun': '/ˈdɛzərt/',      'desert|verb': '/dɪˈzɜːrt/',
+  'digest|noun': '/ˈdaɪdʒɛst/',    'digest|verb': '/daɪˈdʒɛst/',
+  'escort|noun': '/ˈɛskɔːrt/',     'escort|verb': '/ɪˈskɔːrt/',
+  'exploit|noun': '/ˈɛksplɔɪt/',   'exploit|verb': '/ɪkˈsplɔɪt/',
+  'extract|noun': '/ˈɛkstrækt/',   'extract|verb': '/ɪkˈstrækt/',
+  'frequent|adj': '/ˈfriːkwənt/',  'frequent|verb': '/frɪˈkwɛnt/',
+  'imprint|noun': '/ˈɪmprɪnt/',    'imprint|verb': '/ɪmˈprɪnt/',
+  'incline|noun': '/ˈɪnklaɪn/',    'incline|verb': '/ɪnˈklaɪn/',
+  'insert|noun': '/ˈɪnsɜːrt/',     'insert|verb': '/ɪnˈsɜːrt/',
+  'insult|noun': '/ˈɪnsʌlt/',      'insult|verb': '/ɪnˈsʌlt/',
+  'intern|noun': '/ˈɪntɜːrn/',     'intern|verb': '/ɪnˈtɜːrn/',
+  'perfect|adj': '/ˈpɜːrfɪkt/',    'perfect|verb': '/pərˈfɛkt/',
+  'protest|noun': '/ˈproʊtɛst/',   'protest|verb': '/prəˈtɛst/',
+  'rebel|noun': '/ˈrɛbəl/',        'rebel|verb': '/rɪˈbɛl/',
+  'recess|noun': '/ˈriːsɛs/',      'recess|verb': '/rɪˈsɛs/',
+  'refill|noun': '/ˈriːfɪl/',      'refill|verb': '/riːˈfɪl/',
+  'refuse|noun': '/ˈrɛfjuːs/',     'refuse|verb': '/rɪˈfjuːz/',
+  'reject|noun': '/ˈriːdʒɛkt/',    'reject|verb': '/rɪˈdʒɛkt/',
+  'survey|noun': '/ˈsɜːrveɪ/',     'survey|verb': '/sərˈveɪ/',
+  'torment|noun': '/ˈtɔːrmɛnt/',   'torment|verb': '/tɔːrˈmɛnt/',
+  'transfer|noun': '/ˈtrænsfɜːr/', 'transfer|verb': '/trænsˈfɜːr/',
+  'transport|noun': '/ˈtrænspɔːrt/', 'transport|verb': '/trænˈspɔːrt/',
+  'accent|noun': '/ˈæksɛnt/',      'accent|verb': '/ækˈsɛnt/',
+  'address|noun': '/ˈædrɛs/',      'address|verb': '/əˈdrɛs/',
+  'affix|noun': '/ˈæfɪks/',        'affix|verb': '/əˈfɪks/',
+  'annex|noun': '/ˈænɛks/',        'annex|verb': '/əˈnɛks/',
+  'attribute|noun': '/ˈætrəbjuːt/', 'attribute|verb': '/əˈtrɪbjuːt/',
+  'combat|noun': '/ˈkɑːmbæt/',     'combat|verb': '/kəmˈbæt/',
+  'commune|noun': '/ˈkɑːmjuːn/',   'commune|verb': '/kəˈmjuːn/',
+  'compound|noun': '/ˈkɑːmpaʊnd/', 'compound|adj': '/ˈkɑːmpaʊnd/', 'compound|verb': '/kəmˈpaʊnd/',
+  'compress|noun': '/ˈkɑːmprɛs/',  'compress|verb': '/kəmˈprɛs/',
+  'console|noun': '/ˈkɑːnsoʊl/',   'console|verb': '/kənˈsoʊl/',
+  'converse|noun': '/ˈkɑːnvɜːrs/', 'converse|adj': '/kənˈvɜːrs/',  'converse|verb': '/kənˈvɜːrs/',
+  'invalid|noun': '/ˈɪnvəlɪd/',    'invalid|adj': '/ɪnˈvælɪd/',
+  'proceeds|noun': '/ˈproʊsiːdz/', 'proceed|verb': '/prəˈsiːd/',
+  'upset|noun': '/ˈʌpsɛt/',        'upset|adj': '/ʌpˈsɛt/',       'upset|verb': '/ʌpˈsɛt/',
+
+  // -ate 語尾の品詞別発音（名詞・形容詞 /-ət/ vs 動詞 /-eɪt/）
+  'advocate|noun': '/ˈædvəkət/',       'advocate|verb': '/ˈædvəkeɪt/',
+  'aggregate|noun': '/ˈæɡrɪɡət/',      'aggregate|adj': '/ˈæɡrɪɡət/',    'aggregate|verb': '/ˈæɡrɪɡeɪt/',
+  'alternate|noun': '/ˈɔːltərnət/',    'alternate|adj': '/ˈɔːltərnət/',  'alternate|verb': '/ˈɔːltərneɪt/',
+  'appropriate|adj': '/əˈproʊpriət/',  'appropriate|verb': '/əˈproʊprieɪt/',
+  'approximate|adj': '/əˈprɑːksəmət/', 'approximate|verb': '/əˈprɑːksəmeɪt/',
+  'articulate|adj': '/ɑːrˈtɪkjələt/',  'articulate|verb': '/ɑːrˈtɪkjəleɪt/',
+  'associate|noun': '/əˈsoʊsiət/',     'associate|adj': '/əˈsoʊsiət/',   'associate|verb': '/əˈsoʊsieɪt/',
+  'certificate|noun': '/sərˈtɪfɪkət/', 'certificate|verb': '/sərˈtɪfɪkeɪt/',
+  'coordinate|noun': '/koʊˈɔːrdɪnət/', 'coordinate|verb': '/koʊˈɔːrdɪneɪt/',
+  'delegate|noun': '/ˈdɛləɡət/',       'delegate|verb': '/ˈdɛləɡeɪt/',
+  'deliberate|adj': '/dɪˈlɪbərət/',    'deliberate|verb': '/dɪˈlɪbəreɪt/',
+  'duplicate|noun': '/ˈduːplɪkət/',    'duplicate|adj': '/ˈduːplɪkət/',  'duplicate|verb': '/ˈduːplɪkeɪt/',
+  'elaborate|adj': '/ɪˈlæbərət/',      'elaborate|verb': '/ɪˈlæbəreɪt/',
+  'estimate|noun': '/ˈɛstəmət/',       'estimate|verb': '/ˈɛstəmeɪt/',
+  'graduate|noun': '/ˈɡrædʒuət/',      'graduate|verb': '/ˈɡrædʒueɪt/',
+  'incorporate|adj': '/ɪnˈkɔːrpərət/', 'incorporate|verb': '/ɪnˈkɔːrpəreɪt/',
+  'initiate|noun': '/ɪˈnɪʃiət/',       'initiate|verb': '/ɪˈnɪʃieɪt/',
+  'intimate|adj': '/ˈɪntɪmət/',        'intimate|verb': '/ˈɪntɪmeɪt/',
+  'moderate|adj': '/ˈmɑːdərət/',       'moderate|verb': '/ˈmɑːdəreɪt/',
+  'separate|adj': '/ˈsɛprət/',         'separate|verb': '/ˈsɛpəreɪt/',
+  'subordinate|noun': '/səˈbɔːrdənət/', 'subordinate|adj': '/səˈbɔːrdənət/', 'subordinate|verb': '/səˈbɔːrdəneɪt/',
+  'syndicate|noun': '/ˈsɪndɪkət/',     'syndicate|verb': '/ˈsɪndɪkeɪt/',
+
+  // 子音有声/無声・母音変化の同形異音語
+  'abuse|noun': '/əˈbjuːs/',      'abuse|verb': '/əˈbjuːz/',
+  'close|adj': '/kloʊs/',         'close|adv': '/kloʊs/',        'close|verb': '/kloʊz/',
+  'excuse|noun': '/ɪkˈskjuːs/',   'excuse|verb': '/ɪkˈskjuːz/',
+  'house|noun': '/haʊs/',         'house|verb': '/haʊz/',
+  'live|adj': '/laɪv/',           'live|adv': '/laɪv/',          'live|verb': '/lɪv/',
+  'minute|noun': '/ˈmɪnɪt/',      'minute|adj': '/maɪˈnuːt/',
+  'resume|noun': '/ˈrɛzəmeɪ/',    'resume|verb': '/rɪˈzuːm/',
+  'résumé|noun': '/ˈrɛzəmeɪ/',    'résumé|*': '/ˈrɛzəmeɪ/',
+  'use|noun': '/juːs/',           'use|verb': '/juːz/',
+  'wind|noun': '/wɪnd/',          'wind|verb': '/waɪnd/',
+
+  // TOEIC頻出：英米差が大きく API が UK を返しやすい語・黙字/外来語トラップ
+  'schedule|*': '/ˈskɛdʒuːl/',
+  'advertisement|*': '/ˌædvərˈtaɪzmənt/',
+  'clerk|*': '/klɜːrk/',
+  'brochure|*': '/broʊˈʃʊr/',
+  'itinerary|*': '/aɪˈtɪnəˌrɛri/',
+  'reimburse|*': '/ˌriːɪmˈbɜːrs/',
+  'liaison|*': '/ˈliːəˌzɑːn/',
+  'entrepreneur|*': '/ˌɑːntrəprəˈnɜːr/',
+  'colleague|*': '/ˈkɑːliːɡ/',
+  'thorough|*': '/ˈθɜːroʊ/',
+  'laboratory|*': '/ˈlæbrətɔːri/',
+  'controversy|*': '/ˈkɑːntrəˌvɜːrsi/',
+  'inventory|*': '/ˈɪnvəntɔːri/',
+  'category|*': '/ˈkætəɡɔːri/',
+  'secretary|*': '/ˈsɛkrətɛri/',
+  'temporary|*': '/ˈtɛmpərɛri/',
+  'mandatory|*': '/ˈmændətɔːri/',
+  'garage|*': '/ɡəˈrɑːʒ/',
+  'privacy|*': '/ˈpraɪvəsi/',
+  'leisure|*': '/ˈliːʒər/',
+  'mobile|*': '/ˈmoʊbəl/',
+  'fragile|*': '/ˈfrædʒəl/',
+  'depot|*': '/ˈdiːpoʊ/',
+  'vitamin|*': '/ˈvaɪtəmɪn/',
+  'process|*': '/ˈprɑːsɛs/',
+  'debris|*': '/dəˈbriː/',
+  'corps|*': '/kɔːr/',
+  'buffet|*': '/bəˈfeɪ/',
+  'rapport|*': '/ræˈpɔːr/',
+  'subtle|*': '/ˈsʌtəl/',
+  'debt|*': '/dɛt/',
+  'doubt|*': '/daʊt/',
+  'plumber|*': '/ˈplʌmər/',
+  'mortgage|*': '/ˈmɔːrɡɪdʒ/',
+  'ballet|*': '/bæˈleɪ/',
+  'chauffeur|*': '/ˈʃoʊfər/',
+  'cuisine|*': '/kwɪˈziːn/',
+  'niche|*': '/niːʃ/',
+  'genre|*': '/ˈʒɑːnrə/',
+  'suite|*': '/swiːt/',
+  'salmon|*': '/ˈsæmən/',
+  'heir|*': '/ɛr/',
+  'vehicle|*': '/ˈviːɪkəl/',
+  'exhibit|*': '/ɪɡˈzɪbɪt/',
+  'exhaust|*': '/ɪɡˈzɔːst/',
+  'receipt|*': '/rɪˈsiːt/',
+  'aisle|*': '/aɪl/',
+  'campaign|*': '/kæmˈpeɪn/',
+  'resign|*': '/rɪˈzaɪn/',
+  'foreign|*': '/ˈfɔːrən/',
+  'island|*': '/ˈaɪlənd/',
+  'facade|*': '/fəˈsɑːd/',
+  'gauge|*': '/ɡeɪdʒ/',
+  'cache|*': '/kæʃ/',
+  'yacht|*': '/jɑːt/',
+  'queue|*': '/kjuː/',
+  'bouquet|*': '/buːˈkeɪ/',
+  'coup|*': '/kuː/',
+  'chassis|*': '/ˈʃæsi/',
+  'wednesday|*': '/ˈwɛnzdeɪ/'
+};
+
+function resolveCuratedPhonetic(wordStr, posStr, meaningStr) {
+  const wKey = normalizePhoneticKey(wordStr).replace(/\([^)]*\)/g, '').split('/')[0].trim();
+  if (!wKey) return null;
+  const posList = parsePosList(posStr);
+  const pPos = posList[0] || '';
+  const mean = String(meaningStr || '');
+
+  // 意味で判別が必要な同形異音語（同品詞で複数発音がある語）
+  if (wKey === 'lead') {
+    if (mean.includes('鉛')) return { ipa: '/lɛd/', pos: 'noun', note: '意味照合（鉛）' };
+    if (mean) return { ipa: '/liːd/', pos: pPos || 'verb', note: '意味照合（導く/先導）' };
+  }
+  if (wKey === 'tear') {
+    if (mean.includes('涙')) return { ipa: '/tɪr/', pos: 'noun', note: '意味照合（涙）' };
+    if (pPos === 'verb' || /破|裂|引きちぎ/.test(mean)) return { ipa: '/tɛr/', pos: pPos || 'verb', note: '意味照合（破る/裂く）' };
+  }
+  if (wKey === 'bow') {
+    if (/お辞儀|おじぎ|頭を下げ|会釈/.test(mean)) return { ipa: '/baʊ/', pos: pPos || 'verb', note: '意味照合（お辞儀）' };
+    if (/弓|リボン|蝶結/.test(mean)) return { ipa: '/boʊ/', pos: 'noun', note: '意味照合（弓/リボン）' };
+  }
+  if (wKey === 'row') {
+    if (/口論|言い争|喧嘩/.test(mean)) return { ipa: '/raʊ/', pos: 'noun', note: '意味照合（口論）' };
+    if (/列|並び|漕|こぐ/.test(mean)) return { ipa: '/roʊ/', pos: pPos || 'noun', note: '意味照合（列/漕ぐ）' };
+  }
+  if (wKey === 'minute') {
+    if (/微細|極小|詳細|精密|微小/.test(mean)) return { ipa: '/maɪˈnuːt/', pos: 'adj', note: '意味照合（微細な）' };
+    if (/分|瞬間|議事録/.test(mean)) return { ipa: '/ˈmɪnɪt/', pos: 'noun', note: '意味照合（分/議事録）' };
+  }
+  if (wKey === 'resume' || wKey === 'résumé') {
+    if (/履歴書|経歴書|レジュメ/.test(mean)) return { ipa: '/ˈrɛzəmeɪ/', pos: 'noun', note: '意味照合（履歴書）' };
+    if (/再開|取り戻|戻る/.test(mean)) return { ipa: '/rɪˈzuːm/', pos: 'verb', note: '意味照合（再開する）' };
+  }
+  if (wKey === 'wind') {
+    if (/巻|ゼンマイ|曲がりくね/.test(mean)) return { ipa: '/waɪnd/', pos: 'verb', note: '意味照合（巻く）' };
+    if (/風|息/.test(mean)) return { ipa: '/wɪnd/', pos: 'noun', note: '意味照合（風）' };
+  }
+  if (wKey === 'desert') {
+    if (/砂漠|荒野/.test(mean)) return { ipa: '/ˈdɛzərt/', pos: 'noun', note: '意味照合（砂漠）' };
+    if (/見捨てる|放棄|脱走/.test(mean)) return { ipa: '/dɪˈzɜːrt/', pos: 'verb', note: '意味照合（見捨てる）' };
+  }
+  if (wKey === 'content') {
+    if (/満足|甘んじ/.test(mean)) return { ipa: '/kənˈtɛnt/', pos: 'adj', note: '意味照合（満足して）' };
+    if (/内容|中身|容量|コンテンツ/.test(mean)) return { ipa: '/ˈkɑːntɛnt/', pos: 'noun', note: '意味照合（内容）' };
+  }
+  if (wKey === 'object') {
+    if (/反対|異議|抗議/.test(mean)) return { ipa: '/əbˈdʒɛkt/', pos: 'verb', note: '意味照合（反対する）' };
+    if (/物体|対象|目的|品物/.test(mean)) return { ipa: '/ˈɑːbdʒɛkt/', pos: 'noun', note: '意味照合（物体/対象）' };
+  }
+  if (wKey === 'present') {
+    if (/提示|提出|贈|発表|披露|紹介/.test(mean) && pPos === 'verb') return { ipa: '/prɪˈzɛnt/', pos: 'verb', note: '意味照合（動詞）' };
+    if (/現在|出席|贈り物|プレゼント/.test(mean) && (pPos === 'noun' || pPos === 'adj')) return { ipa: '/ˈprɛzənt/', pos: pPos, note: '意味照合（名詞/形容詞）' };
+  }
+  if (wKey === 'read') {
+    if (/読んだ|既読/.test(mean)) return { ipa: '/rɛd/', pos: 'verb', note: '意味照合（過去/過去分詞）' };
+  }
+
+  // 品詞一致で検索
+  for (let i = 0; i < posList.length; i++) {
+    const k = `${wKey}|${posList[i]}`;
+    if (CURATED_US_PHONETICS[k]) {
+      return { ipa: CURATED_US_PHONETICS[k], pos: posList[i], note: `内蔵US辞書（品詞:${posList[i]}一致）` };
+    }
+  }
+  // 品詞不問エントリ
+  const starKey = `${wKey}|*`;
+  if (CURATED_US_PHONETICS[starKey]) {
+    return { ipa: CURATED_US_PHONETICS[starKey], pos: pPos, note: '内蔵US辞書（米音基準）' };
+  }
+  return null;
+}
+
+// 3) 2音節ストレス移動語かどうか（APIスコア補正用）
+const STRESS_SHIFT_WORDS = new Set([
+  'record', 'present', 'contract', 'increase', 'decrease', 'permit', 'refund',
+  'export', 'import', 'produce', 'progress', 'project', 'object', 'subject',
+  'suspect', 'conduct', 'conflict', 'content', 'contest', 'convert', 'convict',
+  'defect', 'desert', 'digest', 'discount', 'escort', 'exploit', 'extract',
+  'frequent', 'imprint', 'incline', 'insert', 'insult', 'intern', 'perfect',
+  'protest', 'rebel', 'recess', 'refill', 'refuse', 'reject', 'relay', 'segment',
+  'survey', 'torment', 'transfer', 'transport', 'update', 'upgrade', 'upset',
+  'accent', 'address', 'affix', 'annex', 'attribute', 'combat', 'commune',
+  'compound', 'compress', 'console', 'converse', 'invalid'
+]);
+
+// 4) IPA 表記ゆれの正規化（標準米音 r / ər / ɜːr / oʊ 表記へ統一）
+function normalizeIpaDisplay(rawIpa) {
+  let s = String(rawIpa || '').trim();
+  if (!s) return '';
+  // 外枠の /.../ または [...] を一時除去
+  s = s.replace(/^[\[\(\/]+|[\]\)\/]+$/g, '').trim();
+  if (!s) return '';
+  s = s
+    .replace(/\u0361|\u035c/g, '') // tie bar 除去 (t͡ʃ -> tʃ)
+    .replace(/:/g, 'ː')
+    .replace(/[ɹɻ]/g, 'r')
+    .replace(/ɝː/g, 'ɜːr')
+    .replace(/ɝ/g, 'ɜːr')
+    .replace(/ɚ/g, 'ər')
+    .replace(/g/g, 'ɡ')
+    .replace(/ˈ\./g, 'ˈ')
+    .replace(/ˌ\./g, 'ˌ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // 不要な長音前の重複 r を抑制
+  s = s.replace(/ɜːrː/g, 'ɜːr').replace(/ərr/g, 'ər');
+  return '/' + s + '/';
+}
+
+function isValidIpaText(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length < 2 || s.length > 90) return false;
+  if (/https?:|www\.|[<>]/.test(s)) return false;
+  if (!/^[\/\[].+[\/\]]$/.test(s)) return false;
+  const inner = s.slice(1, -1).trim();
+  return /[a-zA-Zɑæɔəɛɜɪʊʌθðʃʒŋɡɹɚɝː]/.test(inner);
+}
+
+function isUkLikelyIpa(ipa) {
+  const s = String(ipa || '');
+  return /[ɒ]/.test(s) || /əʊ/.test(s) || /ɜː(?!r)/.test(s) || /ɪə(?!r)/.test(s) || /eə(?!r)/.test(s) || /ʊə(?!r)/.test(s);
+}
+
+function isUsLikelyIpa(ipa) {
+  const s = String(ipa || '');
+  return /[ɹɻɚɝ]/.test(s) || /oʊ/.test(s) || /[ɑɔɜəɛɪʊ]ː?r/.test(s);
+}
+
+// ソース間比較用のストレス音節インデックス & 骨格抽出
+function getPrimaryStressInfo(ipaStr) {
+  const s = normalizeIpaDisplay(ipaStr).slice(1, -1).replace(/\./g, '').replace(/[()]/g, '');
+  const vowelRe = /(?:aɪ|aʊ|eɪ|oʊ|ɔɪ|əʊ|ɪə|eə|ʊə|ɑː|ɔː|ɜː|iː|uː|[ɑæɔəɛɜɪʊʌaeiou])/g;
+  const vowels = [];
+  let m;
+  while ((m = vowelRe.exec(s)) !== null) {
+    vowels.push({ idx: m.index, v: m[0] });
+  }
+  if (vowels.length === 0) return { sylCount: 0, stressSyl: -1, stressedVowel: '' };
+  if (vowels.length === 1) return { sylCount: 1, stressSyl: 0, stressedVowel: vowels[0].v };
+
+  const pIdx = s.indexOf('ˈ');
+  if (pIdx < 0) return { sylCount: vowels.length, stressSyl: -1, stressedVowel: '' };
+  for (let i = 0; i < vowels.length; i++) {
+    if (vowels[i].idx > pIdx) {
+      return { sylCount: vowels.length, stressSyl: i, stressedVowel: vowels[i].v };
+    }
+  }
+  return { sylCount: vowels.length, stressSyl: -1, stressedVowel: '' };
+}
+
+function stressMatches(ipaA, ipaB) {
+  const a = getPrimaryStressInfo(ipaA);
+  const b = getPrimaryStressInfo(ipaB);
+  if (a.sylCount === 0 || b.sylCount === 0) return false;
+  if (a.sylCount === 1 && b.sylCount === 1) return true;
+  if (a.stressSyl < 0 || b.stressSyl < 0) return false;
+  return a.stressSyl === b.stressSyl;
+}
+
+// 5) ARPAbet (CMUdict) -> General American IPA 変換（音節オンセット考慮）
+const ARPA_CONSONANTS = {
+  B: 'b', CH: 'tʃ', D: 'd', DH: 'ð', F: 'f', G: 'ɡ', HH: 'h', JH: 'dʒ',
+  K: 'k', L: 'l', M: 'm', N: 'n', NG: 'ŋ', P: 'p', R: 'r', S: 's',
+  SH: 'ʃ', T: 't', TH: 'θ', V: 'v', W: 'w', Y: 'j', Z: 'z', ZH: 'ʒ'
+};
+const VALID_ONSETS_2 = new Set([
+  'pl', 'pr', 'bl', 'br', 'tr', 'dr', 'kl', 'kr', 'ɡl', 'ɡr', 'fl', 'fr',
+  'θr', 'ʃr', 'kw', 'tw', 'dw', 'ɡw', 'sw', 'sk', 'sl', 'sm', 'sn', 'sp',
+  'st', 'sf', 'θw', 'pj', 'bj', 'tj', 'dj', 'kj', 'ɡj', 'fj', 'vj', 'mj', 'nj', 'hj'
+]);
+const VALID_ONSETS_3 = new Set(['str', 'spr', 'spl', 'skr', 'skw', 'skl']);
+
+function arpaVowelToIpa(base, stress) {
+  if (base === 'AA') return stress === '0' ? 'ɑ' : 'ɑː';
+  if (base === 'AE') return 'æ';
+  if (base === 'AH') return stress === '0' ? 'ə' : 'ʌ';
+  if (base === 'AO') return stress === '0' ? 'ɔ' : 'ɔː';
+  if (base === 'AW') return 'aʊ';
+  if (base === 'AY') return 'aɪ';
+  if (base === 'EH') return 'ɛ';
+  if (base === 'ER') return stress === '0' ? 'ər' : 'ɜːr';
+  if (base === 'EY') return 'eɪ';
+  if (base === 'IH') return 'ɪ';
+  if (base === 'IY') return stress === '0' ? 'i' : 'iː';
+  if (base === 'OW') return 'oʊ';
+  if (base === 'OY') return 'ɔɪ';
+  if (base === 'UH') return 'ʊ';
+  if (base === 'UW') return stress === '0' ? 'u' : 'uː';
+  return '';
+}
+
+function arpabetToIpa(pronStr) {
+  const tokens = String(pronStr || '').trim().toUpperCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return '';
+  const items = [];
+  let vowelCount = 0;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tk = tokens[i];
+    const m = tk.match(/^([A-Z]+)([012])?$/);
+    if (!m) return '';
+    const base = m[1];
+    const stress = m[2];
+    if (ARPA_CONSONANTS[base]) {
+      items.push({ ipa: ARPA_CONSONANTS[base], isVowel: false, stress: null });
+    } else {
+      const vIpa = arpaVowelToIpa(base, stress || '0');
+      if (!vIpa) return '';
+      vowelCount++;
+      items.push({ ipa: vIpa, isVowel: true, stress: stress || '0' });
+    }
+  }
+  if (vowelCount === 0) return '';
+
+  const out = items.map(x => x.ipa);
+  // 2音節以上ならオンセット子音群の直前にストレス記号を配置
+  if (vowelCount >= 2) {
+    const insertMarks = []; // { pos, mark }
+    for (let i = 0; i < items.length; i++) {
+      if (!items[i].isVowel) continue;
+      const st = items[i].stress;
+      if (st !== '1' && st !== '2') continue;
+      const mark = st === '1' ? 'ˈ' : 'ˌ';
+
+      // 直前の子音列を集める
+      let start = i;
+      while (start > 0 && !items[start - 1].isVowel) {
+        start--;
+      }
+      const consCount = i - start;
+      let onsetStart = i;
+      if (start === 0) {
+        onsetStart = 0;
+      } else if (consCount === 1) {
+        onsetStart = start;
+      } else if (consCount >= 2) {
+        const c2 = items[i - 2].ipa + items[i - 1].ipa;
+        if (consCount >= 3) {
+          const c3 = items[i - 3].ipa + c2;
+          if (VALID_ONSETS_3.has(c3)) onsetStart = i - 3;
+          else if (VALID_ONSETS_2.has(c2)) onsetStart = i - 2;
+          else onsetStart = i - 1;
+        } else {
+          onsetStart = VALID_ONSETS_2.has(c2) ? i - 2 : i - 1;
+        }
+      }
+      insertMarks.push({ pos: onsetStart, mark });
+    }
+    // 後ろから挿入してインデックスずれを防ぐ
+    insertMarks.sort((a, b) => b.pos - a.pos);
+    insertMarks.forEach(im => {
+      out[im.pos] = im.mark + out[im.pos];
+    });
+  }
+  return normalizeIpaDisplay(out.join(''));
+}
+
+// 6) 構造化キャッシュ互換ヘルパー
+function coercePhoneticEntry(rawVal, fallbackPos) {
+  if (!rawVal) return null;
+  if (typeof rawVal === 'string') {
+    const ipa = rawVal.trim();
+    if (!ipa) return null;
+    return {
+      ipa,
+      src: 'legacy',
+      dialect: isUkLikelyIpa(ipa) && !isUsLikelyIpa(ipa) ? 'UK' : 'neutral',
+      confidence: 'legacy',
+      pos: fallbackPos || '',
+      note: '旧キャッシュ（再検証推奨）',
+      audioUrl: ''
+    };
+  }
+  if (typeof rawVal === 'object' && rawVal.ipa) {
+    return {
+      ipa: String(rawVal.ipa).trim(),
+      src: rawVal.src || 'dictapi',
+      dialect: rawVal.dialect || 'neutral',
+      confidence: rawVal.confidence || 'mid',
+      pos: rawVal.pos || fallbackPos || '',
+      note: rawVal.note || '',
+      audioUrl: rawVal.audioUrl || '',
+      checkedAt: rawVal.checkedAt || 0
+    };
+  }
+  return null;
+}
+
+function getPhoneticEntry(w) {
+  if (!w) return { ipa: '', src: 'none', dialect: 'neutral', confidence: 'none', pos: '', note: '', audioUrl: '' };
+  const pPos = getPrimaryPos(w.pos);
+
+  // 1. 単語データ・手動編集・CSV の明示登録が最優先
+  if (w.phonetic && String(w.phonetic).trim()) {
+    const raw = String(w.phonetic).trim();
+    return {
+      ipa: raw,
+      src: 'manual',
+      dialect: 'US',
+      confidence: 'high',
+      pos: pPos,
+      note: '手動/データ登録',
+      audioUrl: ''
+    };
+  }
+
+  // 2. 内蔵 US 同形異音語・TOEIC 重要語辞書
+  const curated = resolveCuratedPhonetic(w.word, w.pos, w.meaning);
+  if (curated) {
+    return {
+      ipa: curated.ipa,
+      src: 'curated',
+      dialect: 'US',
+      confidence: 'high',
+      pos: curated.pos || pPos,
+      note: curated.note,
+      audioUrl: ''
+    };
+  }
+
+  // 3. word|pos キーの精密キャッシュ
+  const exactKey = getPhoneticCacheKey(w.word, w.pos);
+  if (phoneticCache[exactKey]) {
+    const coerced = coercePhoneticEntry(phoneticCache[exactKey], pPos);
+    if (coerced) return coerced;
+  }
+
+  // 4. 旧 word 単体キャッシュ（後方互換：再検証対象として legacy 表示）
+  const bareKey = normalizePhoneticKey(w.word);
+  if (exactKey !== bareKey && phoneticCache[bareKey]) {
+    const legacyRaw = phoneticCache[bareKey];
+    const coerced = coercePhoneticEntry(legacyRaw, pPos);
+    if (coerced) {
+      // 同形異音語なのに旧非品詞キーしかない場合は強制的に要確認扱い
+      if (STRESS_SHIFT_WORDS.has(bareKey) && coerced.src !== 'curated') {
+        coerced.confidence = 'low';
+        coerced.src = 'legacy';
+        coerced.note = '品詞違い注意（再検証推奨）';
+      }
+      return coerced;
+    }
+  }
+
+  return { ipa: '', src: 'none', dialect: 'neutral', confidence: 'none', pos: pPos, note: '', audioUrl: '' };
 }
 
 function getWordPhonetic(w) {
-  if (!w) return '';
-  if (w.phonetic && String(w.phonetic).trim()) return String(w.phonetic).trim();
-  const key = normalizePhoneticKey(w.word);
-  return phoneticCache[key] || '';
+  return getPhoneticEntry(w).ipa;
 }
 
-function updatePhoneticDomElements(wordStr, phonetic) {
-  if (!phonetic) return;
-  const key = normalizePhoneticKey(wordStr);
-  document.querySelectorAll('[data-phonetic-word]').forEach(el => {
-    if (el.dataset.phoneticWord === key) {
-      el.textContent = phonetic;
+function getPhoneticBadgeInfo(entry) {
+  if (!entry || !entry.ipa || entry.src === 'none') return { text: '', cls: 'empty', title: '' };
+  if (entry.src === 'manual') return { text: '', cls: 'empty', title: entry.note || '手動/データ登録' };
+  if (entry.src === 'phrase') return { text: '合成', cls: 'is-phrase', title: entry.note || '単語結合推定（弱形補正あり）' };
+  if (entry.dialect === 'UK') return { text: 'UK', cls: 'is-uk', title: entry.note || '英音表記（米音と異なる可能性あり）' };
+  if (entry.src === 'legacy') return { text: '要確認', cls: 'is-legacy', title: entry.note || '旧方式で取得（高精度再検証を推奨）' };
+  if (entry.confidence === 'high') return { text: 'US✓', cls: 'is-high', title: entry.note || '米音・品詞照合済' };
+  if (entry.src === 'cmudict') return { text: 'US', cls: 'is-mid', title: entry.note || 'CMUdict（米音・品詞未判別）' };
+  if (entry.confidence === 'mid') return { text: 'US', cls: 'is-mid', title: entry.note || '米音（単一ソース）' };
+  return { text: '要確認', cls: 'is-low', title: entry.note || '推定・ソース不一致（編集画面で候補比較可）' };
+}
+
+function applyPhoneticBlockElement(el, w) {
+  if (!el) return;
+  if (!w) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    el.removeAttribute('data-phonetic-key');
+    return;
+  }
+  const key = getPhoneticCacheKey(w.word, w.pos);
+  const entry = getPhoneticEntry(w);
+  const badge = getPhoneticBadgeInfo(entry);
+  el.dataset.phoneticKey = key;
+  if (!entry.ipa) {
+    el.classList.add('hidden');
+    el.innerHTML = `<span class="ph-ipa-val" data-phonetic-text-key="${escapeHtml(key)}"></span><span class="ph-badge empty" data-phonetic-badge-key="${escapeHtml(key)}"></span>`;
+    ensurePhoneticForWord(w);
+    return;
+  }
+  el.classList.remove('hidden');
+  el.innerHTML = `<span class="ph-ipa-val" data-phonetic-text-key="${escapeHtml(key)}">${escapeHtml(entry.ipa)}</span><span class="ph-badge ${badge.cls}" data-phonetic-badge-key="${escapeHtml(key)}" title="${escapeHtml(badge.title)}">${escapeHtml(badge.text)}</span>`;
+}
+
+function updatePhoneticDomElements(wordStr, posStr, entry) {
+  if (!entry || !entry.ipa) return;
+  const key = getPhoneticCacheKey(wordStr, posStr);
+  const badge = getPhoneticBadgeInfo(entry);
+
+  document.querySelectorAll('[data-phonetic-key]').forEach(el => {
+    if (el.dataset.phoneticKey === key) {
+      el.classList.remove('hidden');
+    }
+  });
+  document.querySelectorAll('[data-phonetic-text-key]').forEach(el => {
+    if (el.dataset.phoneticTextKey === key) {
+      el.textContent = entry.ipa;
       el.classList.remove('hidden', 'empty');
+    }
+  });
+  document.querySelectorAll('[data-phonetic-badge-key]').forEach(el => {
+    if (el.dataset.phoneticBadgeKey === key) {
+      el.textContent = badge.text;
+      el.className = 'ph-badge ' + badge.cls;
+      if (badge.title) el.title = badge.title;
     }
   });
 }
 
 function renderPhoneticInlineHtml(w, extraClass) {
-  const key = normalizePhoneticKey(w && w.word);
-  const ph = getWordPhonetic(w);
-  const cls = 'phonetic-inline' + (extraClass ? ' ' + extraClass : '') + (ph ? '' : ' empty');
-  return `<span class="${cls}" data-phonetic-word="${escapeHtml(key)}">${escapeHtml(ph)}</span>`;
+  const key = getPhoneticCacheKey(w && w.word, w && w.pos);
+  const entry = getPhoneticEntry(w);
+  const badge = getPhoneticBadgeInfo(entry);
+  const cls = 'phonetic-inline' + (extraClass ? ' ' + extraClass : '') + (entry.ipa ? '' : ' empty');
+  return `<span class="${cls}" data-phonetic-text-key="${escapeHtml(key)}">${escapeHtml(entry.ipa)}</span><span class="ph-badge ${badge.cls}" data-phonetic-badge-key="${escapeHtml(key)}" title="${escapeHtml(badge.title)}">${escapeHtml(badge.text)}</span>`;
 }
 
-function extractPhoneticFromApiEntry(data) {
-  if (!Array.isArray(data) || data.length === 0) return '';
-  let fallback = '';
-  for (let i = 0; i < data.length; i++) {
-    const entry = data[i];
-    if (entry && Array.isArray(entry.phonetics)) {
-      // US発音優先
-      for (let j = 0; j < entry.phonetics.length; j++) {
-        const p = entry.phonetics[j];
-        const txt = p && p.text ? String(p.text).trim() : '';
-        if (!txt) continue;
-        const audio = String(p.audio || '').toLowerCase();
-        if (audio.includes('-us.') || audio.includes('_us')) return txt;
-        if (!fallback) fallback = txt;
-      }
+function needsPhoneticReverify(w) {
+  if (!w) return false;
+  if (w.phonetic && String(w.phonetic).trim()) return false; // 手動/データ登録は上書きしない
+  const entry = getPhoneticEntry(w);
+  if (!entry.ipa) return true;
+  if (entry.src === 'curated' || entry.src === 'manual' || entry.src === 'phrase') return false;
+  if (entry.src === 'legacy') return true;
+  if (entry.dialect === 'UK') return true;
+  if (entry.confidence === 'low' || entry.confidence === 'mid') return true;
+  return false;
+}
+
+// 7) タイムアウト付き fetch
+async function fetchJsonWithTimeout(url, timeoutMs) {
+  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, timeoutMs || 5500) : null;
+  try {
+    const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    if (res.status === 429) {
+      const err = new Error('rate_limit');
+      err.isRateLimit = true;
+      throw err;
     }
-    if (!fallback && entry && entry.phonetic && String(entry.phonetic).trim()) {
-      fallback = String(entry.phonetic).trim();
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    if (e && e.isRateLimit) throw e;
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+// 8) ソースA: Wiktionary Action API（HTML解析で US/GA と品詞見出しを厳密照合）
+const WIKT_POS_MAP = {
+  noun: 'noun',
+  verb: 'verb',
+  adjective: 'adj',
+  adverb: 'adv',
+  preposition: 'prep',
+  conjunction: 'conj',
+  pronoun: 'pron',
+  interjection: 'interj',
+  determiner: 'other'
+};
+
+function detectDialectFromText(text) {
+  const t = String(text || '');
+  if (/\b(?:US|U\.S\.|General American|GA|AmE|American English|United States)\b/i.test(t)) return 'US';
+  if (/\b(?:UK|U\.K\.|RP|Received Pronunciation|BrE|British|England|SSBE)\b/i.test(t)) return 'UK';
+  if (/\b(?:Aus|Australia|Australian|AU|NZ|New Zealand|Canada|Canadian|CA|Ireland|Irish|Scotland|Scottish)\b/i.test(t)) return 'other';
+  return 'neutral';
+}
+
+function detectPosFromQualifier(text) {
+  const t = String(text || '').toLowerCase();
+  const list = [];
+  if (/\bnouns?\b/.test(t)) list.push('noun');
+  if (/\bverbs?\b/.test(t)) list.push('verb');
+  if (/\badj(?:ective)?s?\b/.test(t)) list.push('adj');
+  if (/\badv(?:erb)?s?\b/.test(t)) list.push('adv');
+  if (/\bprep(?:osition)?s?\b/.test(t)) list.push('prep');
+  return list;
+}
+
+function getHeadingTagAndText(node) {
+  if (!node || node.nodeType !== 1) return null;
+  const tag = node.tagName ? node.tagName.toLowerCase() : '';
+  if (/^h[2345]$/.test(tag)) {
+    const txt = String(node.textContent || '').replace(/\[edit\]/gi, '').trim();
+    return { level: Number(tag[1]), text: txt };
+  }
+  if (node.classList && node.classList.contains('mw-heading')) {
+    const h = node.querySelector('h2, h3, h4, h5');
+    if (h) {
+      const txt = String(h.textContent || '').replace(/\[edit\]/gi, '').trim();
+      return { level: Number(h.tagName[1]), text: txt };
     }
   }
-  return fallback;
+  return null;
 }
 
-async function fetchSingleTokenPhonetic(token) {
-  const clean = String(token || '').trim().toLowerCase().replace(/^[^a-z]+|[^a-z']+$/g, '');
-  if (!clean) return '';
-  const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean)}`;
-  const res = await fetch(url);
-  if (!res.ok) return '';
-  const data = await res.json();
-  return extractPhoneticFromApiEntry(data);
+async function fetchWiktionaryPhoneticCandidates(cleanWord, posList) {
+  const url = `https://en.wiktionary.org/w/api.php?action=parse&page=${encodeURIComponent(cleanWord)}&prop=text&format=json&origin=*`;
+  const json = await fetchJsonWithTimeout(url, 6000);
+  const rawHtml = json && json.parse && json.parse.text && json.parse.text['*'];
+  if (!rawHtml || typeof DOMParser === 'undefined') return [];
+
+  const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+  const root = doc.querySelector('.mw-parser-output') || doc.body;
+  if (!root) return [];
+
+  // English セクションのノード範囲を抽出（.mw-heading ラッパー両対応）
+  const children = Array.from(root.children);
+  let inEnglish = false;
+  const engNodes = [];
+  for (let i = 0; i < children.length; i++) {
+    const ch = children[i];
+    const hd = getHeadingTagAndText(ch);
+    if (hd && hd.level === 2) {
+      if (hd.text.toLowerCase() === 'english') {
+        inEnglish = true;
+        continue;
+      } else if (inEnglish) {
+        break;
+      }
+    }
+    if (inEnglish) engNodes.push(ch);
+  }
+  if (engNodes.length === 0) return [];
+
+  // Etymology ごとにブロック分割し、そのブロック内の Pronunciation と POS 見出しを紐付ける
+  const blocks = [];
+  let curBlock = { posSet: new Set(), pronLists: [] };
+  let curSub = '';
+  for (let i = 0; i < engNodes.length; i++) {
+    const node = engNodes[i];
+    const hd = getHeadingTagAndText(node);
+    if (hd) {
+      const hLower = hd.text.toLowerCase();
+      if (hLower.startsWith('etymology')) {
+        if (curBlock.pronLists.length > 0 || curBlock.posSet.size > 0) {
+          blocks.push(curBlock);
+        }
+        curBlock = { posSet: new Set(), pronLists: [] };
+        curSub = 'etym';
+      } else if (hLower === 'pronunciation') {
+        curSub = 'pron';
+      } else {
+        const mapped = WIKT_POS_MAP[hLower];
+        if (mapped) curBlock.posSet.add(mapped);
+        curSub = 'other';
+      }
+      continue;
+    }
+    if (curSub === 'pron') {
+      if (node.tagName && node.tagName.toLowerCase() === 'ul') {
+        curBlock.pronLists.push(node);
+      } else {
+        const uls = node.querySelectorAll ? node.querySelectorAll(':scope > ul') : [];
+        uls.forEach(u => curBlock.pronLists.push(u));
+      }
+    }
+  }
+  if (curBlock.pronLists.length > 0 || curBlock.posSet.size > 0) {
+    blocks.push(curBlock);
+  }
+
+  const targetPrimary = posList[0] || '';
+  const candidates = [];
+
+  blocks.forEach(blk => {
+    const blkHasTarget = targetPrimary && blk.posSet.has(targetPrimary);
+    const blkMatchesAny = posList.length > 0 && posList.some(p => blk.posSet.has(p));
+    const blkOnlyTarget = blk.posSet.size === 1 && blkHasTarget;
+
+    blk.pronLists.forEach(ul => {
+      const lis = ul.querySelectorAll('li');
+      lis.forEach(li => {
+        const ipaSpans = Array.from(li.querySelectorAll('.IPA')).filter(sp => sp.closest('li') === li);
+        if (!ipaSpans || ipaSpans.length === 0) return;
+
+        // 自分自身の行（子 <ul> 除外）のテキストで方言・品詞判定
+        const clone = li.cloneNode(true);
+        clone.querySelectorAll('ul').forEach(u => u.remove());
+        const ownText = String(clone.textContent || '');
+
+        // 韻・分綴・同音異義語行をスキップ
+        if (/^\s*(?:rhymes?|hyphenation|homophones?|audio)/i.test(ownText)) return;
+
+        // 親 <li> のラベルも継承
+        let ancestorText = '';
+        let p = li.parentElement;
+        while (p && p !== ul.parentElement) {
+          if (p.tagName && p.tagName.toLowerCase() === 'li') {
+            const pClone = p.cloneNode(true);
+            pClone.querySelectorAll('ul').forEach(u => u.remove());
+            ancestorText += ' ' + String(pClone.textContent || '');
+          }
+          p = p.parentElement;
+        }
+        const combinedCtx = (ownText + ' ' + ancestorText).trim();
+
+        const dialect = detectDialectFromText(combinedCtx);
+        const linePosList = detectPosFromQualifier(combinedCtx);
+        const isWeak = /\b(?:weak|unstressed|fast speech|reduced|allegro)\b/i.test(combinedCtx);
+        const isRegional = /\b(?:Boston|New York|NYC|Southern|Appalachian|AAVE|Cockney|Scouse|Geordie|Estuary|archaic|obsolete|nonstandard|rare|dated|humorous|eye dialect|jocular)\b/i.test(combinedCtx);
+
+        // 音声 URL があれば拾う
+        let audioUrl = '';
+        li.querySelectorAll('source[src], a[href]').forEach(el => {
+          const src = el.getAttribute('src') || el.getAttribute('href') || '';
+          if (/(?:en-us|US)[-_].*\.(?:ogg|mp3)/i.test(src) && !audioUrl) {
+            audioUrl = src.startsWith('//') ? ('https:' + src) : src;
+          }
+        });
+
+        ipaSpans.forEach(sp => {
+          const rawIpa = String(sp.textContent || '').trim();
+          if (!isValidIpaText(rawIpa)) return;
+          const isPhonemic = rawIpa.startsWith('/') && rawIpa.endsWith('/');
+          const normIpa = normalizeIpaDisplay(rawIpa);
+          if (!normIpa) return;
+
+          let score = 100; // Wiktionary ベース
+          if (dialect === 'US') score += 100;
+          else if (dialect === 'neutral') score += 10;
+          else if (dialect === 'UK') score -= 85;
+          else score -= 60;
+
+          let posMatched = false;
+          if (linePosList.length > 0 && posList.length > 0) {
+            if (linePosList.includes(targetPrimary)) { score += 120; posMatched = true; }
+            else if (linePosList.some(lp => posList.includes(lp))) { score += 85; posMatched = true; }
+            else score -= 105;
+          } else if (posList.length > 0 && blk.posSet.size > 0) {
+            if (blkOnlyTarget) { score += 95; posMatched = true; }
+            else if (blkHasTarget) { score += 60; posMatched = true; }
+            else if (blkMatchesAny) { score += 40; posMatched = true; }
+            else score -= 75;
+          }
+
+          if (isPhonemic) score += 15;
+          if (isWeak) score -= 55;
+          if (isRegional) score -= 70;
+          if (dialect === 'neutral' && isUkLikelyIpa(rawIpa) && !isUsLikelyIpa(rawIpa)) score -= 30;
+          if (isUsLikelyIpa(rawIpa)) score += 12;
+
+          // 2音節ストレス移動語の最終安全補正
+          if (STRESS_SHIFT_WORDS.has(cleanWord) && targetPrimary) {
+            const st = getPrimaryStressInfo(normIpa);
+            if ((targetPrimary === 'noun' || targetPrimary === 'adj') && st.stressSyl === 0) score += 25;
+            if (targetPrimary === 'verb' && st.stressSyl === 1) score += 25;
+            if ((targetPrimary === 'noun' || targetPrimary === 'adj') && st.stressSyl === 1) score -= 25;
+            if (targetPrimary === 'verb' && st.stressSyl === 0) score -= 25;
+          }
+
+          candidates.push({
+            ipa: normIpa,
+            src: 'wiktionary',
+            dialect: dialect === 'other' ? 'neutral' : dialect,
+            pos: posMatched ? targetPrimary : (linePosList[0] || ''),
+            posMatched,
+            score,
+            audioUrl,
+            note: `Wiktionary${dialect === 'US' ? '(US)' : (dialect === 'UK' ? '(UK)' : '')}${posMatched ? '・品詞一致' : ''}`
+          });
+        });
+      });
+    });
+  });
+
+  return candidates;
 }
 
-async function fetchPhoneticOnline(wordStr, force) {
-  const key = normalizePhoneticKey(wordStr);
-  if (!key) return '';
-  if (!force && phoneticCache[key]) return phoneticCache[key];
-  if (!force && phoneticNotFound.has(key)) return '';
-  if (phoneticPending.has(key)) return phoneticPending.get(key);
+// 9) ソースB: Free Dictionary API（品詞・US音声URL・英米差・-ate語尾・アクセント移動をスコアリング）
+async function fetchDictApiPhoneticCandidates(cleanWord, posList) {
+  const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`;
+  const data = await fetchJsonWithTimeout(url, 5500);
+  if (!Array.isArray(data) || data.length === 0) return [];
+
+  const targetPrimary = posList[0] || '';
+  const candidates = [];
+
+  for (let i = 0; i < data.length; i++) {
+    const entry = data[i];
+    if (!entry) continue;
+    const entryPosSet = new Set();
+    if (Array.isArray(entry.meanings)) {
+      entry.meanings.forEach(m => {
+        const mp = String(m && m.partOfSpeech || '').toLowerCase();
+        if (WIKT_POS_MAP[mp]) entryPosSet.add(WIKT_POS_MAP[mp]);
+      });
+    }
+    const entryHasTarget = targetPrimary && entryPosSet.has(targetPrimary);
+    const entryOnlyTarget = entryPosSet.size === 1 && entryHasTarget;
+    const entryMatchesAny = posList.length > 0 && posList.some(p => entryPosSet.has(p));
+
+    const phItems = [];
+    if (Array.isArray(entry.phonetics)) {
+      entry.phonetics.forEach(p => {
+        if (p && p.text) phItems.push({ text: String(p.text).trim(), audio: String(p.audio || '').trim() });
+      });
+    }
+    if (entry.phonetic && String(entry.phonetic).trim()) {
+      phItems.push({ text: String(entry.phonetic).trim(), audio: '' });
+    }
+
+    phItems.forEach(p => {
+      if (!isValidIpaText(p.text)) return;
+      const normIpa = normalizeIpaDisplay(p.text);
+      if (!normIpa) return;
+      const audioLower = p.audio.toLowerCase();
+
+      let dialect = 'neutral';
+      if (/[-_\/]us(?:[-_.]|$)/.test(audioLower)) dialect = 'US';
+      else if (/[-_\/](?:uk|gb)(?:[-_.]|$)/.test(audioLower)) dialect = 'UK';
+      else if (/[-_\/](?:au|ca|nz|in)(?:[-_.]|$)/.test(audioLower)) dialect = 'other';
+
+      let score = 70;
+      if (dialect === 'US') score += 65;
+      else if (dialect === 'UK') score -= 45;
+      else if (dialect === 'other') score -= 25;
+
+      // 音声ファイル名に品詞ヒントが含まれる場合がある
+      let posMatched = false;
+      if (targetPrimary) {
+        const filePosHit =
+          (targetPrimary === 'noun' && /[-_]noun/.test(audioLower)) ||
+          (targetPrimary === 'verb' && /[-_]verb/.test(audioLower)) ||
+          (targetPrimary === 'adj' && /[-_]adj/.test(audioLower));
+        const filePosOpp =
+          (targetPrimary === 'noun' && /[-_](?:verb|adj)/.test(audioLower)) ||
+          (targetPrimary === 'verb' && /[-_](?:noun|adj)/.test(audioLower));
+        if (filePosHit) { score += 50; posMatched = true; }
+        else if (filePosOpp) score -= 50;
+      }
+
+      if (posList.length > 0 && entryPosSet.size > 0) {
+        if (entryOnlyTarget) { score += 85; posMatched = true; }
+        else if (entryHasTarget) { score += 55; posMatched = true; }
+        else if (entryMatchesAny) { score += 35; posMatched = true; }
+        else score -= 80;
+      }
+
+      // -ate 語尾の品詞ヒューリスティック
+      if (cleanWord.endsWith('ate') && cleanWord.length >= 5 && targetPrimary) {
+        const inner = normIpa.slice(1, -1);
+        if (targetPrimary === 'verb' && /eɪt$/.test(inner)) score += 40;
+        else if (targetPrimary === 'verb' && /[əɪ]t$/.test(inner)) score -= 40;
+        else if ((targetPrimary === 'noun' || targetPrimary === 'adj') && /[əɪ]t$/.test(inner)) score += 40;
+        else if ((targetPrimary === 'noun' || targetPrimary === 'adj') && /eɪt$/.test(inner)) score -= 40;
+      }
+
+      // 2音節アクセント移動語ヒューリスティック
+      if (STRESS_SHIFT_WORDS.has(cleanWord) && targetPrimary) {
+        const st = getPrimaryStressInfo(normIpa);
+        if ((targetPrimary === 'noun' || targetPrimary === 'adj') && st.stressSyl === 0) score += 35;
+        if (targetPrimary === 'verb' && st.stressSyl === 1) score += 35;
+        if ((targetPrimary === 'noun' || targetPrimary === 'adj') && st.stressSyl === 1) score -= 35;
+        if (targetPrimary === 'verb' && st.stressSyl === 0) score -= 35;
+      }
+
+      if (isUsLikelyIpa(p.text)) score += 20;
+      if (dialect === 'neutral' && isUkLikelyIpa(p.text) && !isUsLikelyIpa(p.text)) {
+        score -= 25;
+        dialect = 'UK';
+      }
+
+      candidates.push({
+        ipa: normIpa,
+        src: 'dictapi',
+        dialect: dialect === 'other' ? 'neutral' : dialect,
+        pos: posMatched ? targetPrimary : '',
+        posMatched,
+        score,
+        audioUrl: (dialect === 'US' && /^https?:\/\//i.test(p.audio)) ? p.audio : '',
+        note: `DictAPI${dialect === 'US' ? '(US音声)' : (dialect === 'UK' ? '(UK)' : '')}${posMatched ? '・品詞一致' : ''}`
+      });
+    });
+  }
+
+  return candidates;
+}
+
+// 10) ソースC: Datamuse API 経由 CMU Pronouncing Dictionary（純米音 ARPAbet -> IPA）
+async function fetchCmudictPhoneticCandidate(cleanWord) {
+  const url = `https://api.datamuse.com/words?sp=${encodeURIComponent(cleanWord)}&md=r&max=3`;
+  const data = await fetchJsonWithTimeout(url, 5000);
+  if (!Array.isArray(data) || data.length === 0) return null;
+  const hit = data.find(x => x && String(x.word || '').toLowerCase() === cleanWord.toLowerCase());
+  if (!hit || !Array.isArray(hit.tags)) return null;
+  const pronTag = hit.tags.find(t => typeof t === 'string' && t.startsWith('pron:'));
+  if (!pronTag) return null;
+  const arpa = pronTag.slice(5).trim();
+  const ipa = arpabetToIpa(arpa);
+  if (!ipa) return null;
+  return {
+    ipa,
+    src: 'cmudict',
+    dialect: 'US',
+    pos: '',
+    posMatched: false,
+    score: 145, // 米音だが品詞区別なしのため Wiktionary(US+品詞一致) より下位に置く
+    audioUrl: '',
+    note: 'CMUdict（米音・品詞未判別）'
+  };
+}
+
+// 11) 複数ソースの候補統合・交差検証・最良候補選定
+function mergeAndRankCandidates(rawCandidates) {
+  const byIpa = new Map();
+  let cmuCand = null;
+
+  rawCandidates.forEach(c => {
+    if (!c || !c.ipa) return;
+    if (c.src === 'cmudict' && !cmuCand) cmuCand = c;
+    const dedupKey = c.ipa.replace(/\./g, '');
+    const prev = byIpa.get(dedupKey);
+    if (!prev) {
+      byIpa.set(dedupKey, Object.assign({}, c, { sources: [c.src] }));
+    } else {
+      if (!prev.sources.includes(c.src)) prev.sources.push(c.src);
+      if (c.score > prev.score) {
+        const audio = prev.audioUrl || c.audioUrl;
+        const srcs = prev.sources;
+        const posM = prev.posMatched || c.posMatched;
+        const bestIpa = (c.src === 'curated' || !c.ipa.includes('.')) ? c.ipa : (prev.ipa.includes('.') ? c.ipa : prev.ipa);
+        Object.assign(prev, c, { ipa: bestIpa, audioUrl: audio, sources: srcs, posMatched: posM });
+      } else {
+        if (!prev.audioUrl && c.audioUrl) prev.audioUrl = c.audioUrl;
+        if (c.posMatched) prev.posMatched = true;
+      }
+      if (c.dialect === 'US') prev.dialect = 'US';
+    }
+  });
+
+  const list = Array.from(byIpa.values());
+  list.forEach(c => {
+    // 独立2ソース以上で一致している場合は強い信頼度ボーナス
+    const independentCount = c.sources.length;
+    if (independentCount >= 2) {
+      c.score += 35;
+      if (c.note && !c.note.includes('一致')) c.note += '＋他ソース一致';
+    }
+    // CMUdict とのストレス位置照合
+    const cmuAgree = cmuCand ? stressMatches(c.ipa, cmuCand.ipa) : null;
+    if (c.src !== 'cmudict' && cmuAgree === true) {
+      c.score += 20;
+    }
+
+    // 信頼度ラベル決定
+    if (c.src === 'curated') {
+      c.confidence = 'high';
+    } else if (c.dialect === 'UK') {
+      c.confidence = 'low';
+    } else if (c.src === 'wiktionary' && c.dialect === 'US' && (c.posMatched || cmuAgree === true)) {
+      c.confidence = 'high';
+      if (cmuAgree === true && !c.note.includes('CMUdict')) c.note += '+CMUdict一致';
+    } else if (c.src === 'wiktionary' && c.dialect === 'US') {
+      c.confidence = 'mid';
+    } else if (c.src === 'dictapi' && c.dialect === 'US' && c.posMatched && cmuAgree !== false) {
+      c.confidence = 'high';
+      if (cmuAgree === true && !c.note.includes('CMUdict')) c.note += '+CMUdict一致';
+    } else if (c.src === 'dictapi' && c.dialect === 'US' && cmuAgree === false) {
+      c.confidence = 'low';
+      c.note += '（CMUdictとアクセント差異あり・要確認）';
+    } else if (c.src === 'cmudict') {
+      c.confidence = 'mid';
+    } else if (c.dialect === 'US' || c.posMatched) {
+      c.confidence = 'mid';
+    } else {
+      c.confidence = 'low';
+    }
+  });
+
+  list.sort((a, b) => b.score - a.score);
+  return list;
+}
+
+// 12) 熟語・プレースホルダー除去 & 弱形補正
+function cleanHeadwordForLookup(wordStr) {
+  let s = String(wordStr || '').trim();
+  if (!s) return '';
+  s = s.replace(/\([^)]*\)/g, ' ').replace(/（[^）]*）/g, ' ');
+  s = s.split('/')[0];
+  s = s.replace(/[〜～~….,!?;:"“”]+/g, ' ');
+  // TOEIC熟語のプレースホルダー除去（小文字冠詞 a は残す！）
+  const rawTokens = s.trim().split(/\s+/).filter(Boolean);
+  const cleanedTokens = rawTokens.filter(tk => {
+    const tLow = tk.toLowerCase();
+    if (tk === 'A' || tk === 'B' || tk === 'C') return false;
+    if (/^(?:sb|sth|sb's|sth's|someone|someone's|something|one's|oneself)$/.test(tLow)) return false;
+    return /[a-zA-Z]/.test(tk);
+  });
+  return cleanedTokens.join(' ').trim();
+}
+
+const WEAK_FORM_MAP = {
+  of: 'əv',
+  a: 'ə',
+  an: 'ən',
+  for: 'fər',
+  and: 'ən',
+  at: 'ət',
+  as: 'əz',
+  from: 'frəm',
+  than: 'ðən',
+  or: 'ər',
+  but: 'bət'
+};
+
+function startsWithVowelSound(ipaBody) {
+  return /^[ˈˌ]?[ɑæɔəɛɜɪʊʌaeiou]/.test(String(ipaBody || ''));
+}
+
+function applyPhraseWeakForms(tokens, ipaBodies) {
+  return ipaBodies.map((body, idx) => {
+    const tk = String(tokens[idx] || '').toLowerCase();
+    const isLast = (idx === tokens.length - 1);
+    const nextBody = ipaBodies[idx + 1] || '';
+    if (!isLast && tk === 'the') return startsWithVowelSound(nextBody) ? 'ði' : 'ðə';
+    if (!isLast && tk === 'to') return startsWithVowelSound(nextBody) ? 'tu' : 'tə';
+    if (!isLast && WEAK_FORM_MAP[tk]) return WEAK_FORM_MAP[tk];
+    return body;
+  });
+}
+
+async function fetchBestSingleWordCandidates(cleanToken, posList, deepMode) {
+  const curated = resolveCuratedPhonetic(cleanToken, posList.join('/'), '');
+  const list = [];
+  if (curated) {
+    list.push({
+      ipa: curated.ipa,
+      src: 'curated',
+      dialect: 'US',
+      pos: curated.pos || posList[0] || '',
+      posMatched: true,
+      score: 400,
+      audioUrl: '',
+      note: curated.note
+    });
+    if (!deepMode) return list;
+  }
+
+  const isHeteronymRisk = STRESS_SHIFT_WORDS.has(cleanToken) || (cleanToken.endsWith('ate') && posList.length > 0);
+
+  if (deepMode || isHeteronymRisk) {
+    const [wiktRes, dictRes, cmuRes] = await Promise.allSettled([
+      fetchWiktionaryPhoneticCandidates(cleanToken, posList),
+      fetchDictApiPhoneticCandidates(cleanToken, posList),
+      fetchCmudictPhoneticCandidate(cleanToken)
+    ]);
+    if (wiktRes.status === 'rejected' && wiktRes.reason && wiktRes.reason.isRateLimit) throw wiktRes.reason;
+    if (dictRes.status === 'rejected' && dictRes.reason && dictRes.reason.isRateLimit) throw dictRes.reason;
+    if (cmuRes.status === 'rejected' && cmuRes.reason && cmuRes.reason.isRateLimit) throw cmuRes.reason;
+    if (wiktRes.status === 'fulfilled' && Array.isArray(wiktRes.value)) list.push.apply(list, wiktRes.value);
+    if (dictRes.status === 'fulfilled' && Array.isArray(dictRes.value)) list.push.apply(list, dictRes.value);
+    if (cmuRes.status === 'fulfilled' && cmuRes.value) list.push(cmuRes.value);
+    return list;
+  }
+
+  // fast モード：まず DictAPI + CMUdict を並列取得、US+品詞一致でなければ Wiktionary へエスカレーション
+  const [dictRes, cmuRes] = await Promise.allSettled([
+    fetchDictApiPhoneticCandidates(cleanToken, posList),
+    fetchCmudictPhoneticCandidate(cleanToken)
+  ]);
+  if (dictRes.status === 'rejected' && dictRes.reason && dictRes.reason.isRateLimit) throw dictRes.reason;
+  if (cmuRes.status === 'rejected' && cmuRes.reason && cmuRes.reason.isRateLimit) throw cmuRes.reason;
+  const dictList = (dictRes.status === 'fulfilled' && Array.isArray(dictRes.value)) ? dictRes.value : [];
+  const cmuItem = (cmuRes.status === 'fulfilled' && cmuRes.value) ? cmuRes.value : null;
+  list.push.apply(list, dictList);
+  if (cmuItem) list.push(cmuItem);
+
+  const prelim = mergeAndRankCandidates(list);
+  const top = prelim[0];
+  if (!top || top.confidence !== 'high' || top.dialect !== 'US') {
+    const wiktList = await fetchWiktionaryPhoneticCandidates(cleanToken, posList);
+    list.push.apply(list, wiktList);
+  }
+  return list;
+}
+
+async function fetchPhoneticOnline(wordStr, force, posStr, meaningStr, options) {
+  const opts = options || {};
+  const deepMode = (opts.mode === 'deep');
+  const returnCandidates = !!opts.returnCandidates;
+  const posList = parsePosList(posStr);
+  const primaryPos = posList[0] || '';
+  const cacheKey = getPhoneticCacheKey(wordStr, posStr);
+  if (!cacheKey) return returnCandidates ? { best: null, candidates: [] } : '';
+
+  if (!force && phoneticCache[cacheKey]) {
+    const existing = coercePhoneticEntry(phoneticCache[cacheKey], primaryPos);
+    if (existing && existing.src !== 'legacy') {
+      return returnCandidates ? { best: existing, candidates: [existing] } : existing.ipa;
+    }
+  }
+  if (!force && phoneticNotFound.has(cacheKey)) {
+    return returnCandidates ? { best: null, candidates: [] } : '';
+  }
+  if (!returnCandidates && phoneticPending.has(cacheKey)) {
+    return phoneticPending.get(cacheKey);
+  }
 
   const task = (async () => {
     try {
-      // 括弧やスラッシュの前の主見出し語を抽出
-      const primary = key.replace(/\([^)]*\)/g, '').split('/')[0].trim();
-      if (!primary) return '';
+      const curatedFull = resolveCuratedPhonetic(wordStr, posStr, meaningStr);
+      const cleaned = cleanHeadwordForLookup(wordStr);
+      if (!cleaned) {
+        if (curatedFull) {
+          const ce = {
+            ipa: curatedFull.ipa, src: 'curated', dialect: 'US',
+            confidence: 'high', pos: curatedFull.pos || primaryPos,
+            note: curatedFull.note, audioUrl: '', checkedAt: Date.now()
+          };
+          return returnCandidates ? { best: ce, candidates: [ce] } : ce.ipa;
+        }
+        return returnCandidates ? { best: null, candidates: [] } : '';
+      }
 
-      let found = '';
-      if (!primary.includes(' ')) {
-        found = await fetchSingleTokenPhonetic(primary);
+      const lowerClean = cleaned.toLowerCase();
+      let allCandidates = [];
+
+      if (curatedFull) {
+        allCandidates.push({
+          ipa: curatedFull.ipa, src: 'curated', dialect: 'US',
+          pos: curatedFull.pos || primaryPos, posMatched: true,
+          score: 450, audioUrl: '', note: curatedFull.note
+        });
+      }
+
+      const tokens = lowerClean.split(/\s+/).filter(Boolean);
+      if (tokens.length === 1) {
+        const fetched = await fetchBestSingleWordCandidates(tokens[0], posList, deepMode || returnCandidates);
+        allCandidates.push.apply(allCandidates, fetched);
       } else {
-        // 熟語・複数語：まずそのまま問い合わせ、無ければ3語以内なら各語を結合
-        found = await fetchSingleTokenPhonetic(primary);
-        if (!found) {
-          const parts = primary.split(/\s+/).filter(Boolean);
-          if (parts.length <= 3) {
-            const results = [];
-            for (let i = 0; i < parts.length; i++) {
-              const p = await fetchSingleTokenPhonetic(parts[i]);
-              if (p) results.push(p.replace(/^\/|\/$/g, ''));
-            }
-            if (results.length === parts.length) {
-              found = '/' + results.join(' ') + '/';
-            }
+        // 熟語・複数語：まず Wiktionary で熟語ページ自体を検索
+        const wiktPhrase = await fetchWiktionaryPhoneticCandidates(lowerClean, posList);
+        allCandidates.push.apply(allCandidates, wiktPhrase);
+
+        // 見つからなければ各語を取得し、弱形補正付きで合成
+        if (allCandidates.length === 0 && tokens.length <= 4) {
+          const bodies = [];
+          let ok = true;
+          for (let i = 0; i < tokens.length; i++) {
+            const tCands = await fetchBestSingleWordCandidates(tokens[i], [], false);
+            const tRanked = mergeAndRankCandidates(tCands);
+            if (!tRanked[0] || !tRanked[0].ipa) { ok = false; break; }
+            bodies.push(tRanked[0].ipa.slice(1, -1));
+          }
+          if (ok && bodies.length === tokens.length) {
+            const weakAdjusted = applyPhraseWeakForms(tokens, bodies);
+            allCandidates.push({
+              ipa: '/' + weakAdjusted.join(' ') + '/',
+              src: 'phrase',
+              dialect: 'US',
+              pos: primaryPos,
+              posMatched: false,
+              score: 50,
+              audioUrl: '',
+              note: '単語結合推定（弱形補正あり）'
+            });
           }
         }
       }
 
-      if (found) {
-        phoneticCache[key] = found;
+      const ranked = mergeAndRankCandidates(allCandidates);
+      const best = ranked[0] || null;
+
+      if (best && best.ipa) {
+        const savedEntry = {
+          ipa: best.ipa,
+          src: best.src,
+          dialect: best.dialect,
+          confidence: best.confidence,
+          pos: primaryPos,
+          note: best.note || '',
+          audioUrl: best.audioUrl || '',
+          checkedAt: Date.now()
+        };
+        phoneticCache[cacheKey] = savedEntry;
         storageSet(KEYS.PHONETICS, phoneticCache);
-        phoneticNotFound.delete(key);
-        updatePhoneticDomElements(wordStr, found);
-        return found;
+        phoneticNotFound.delete(cacheKey);
+        updatePhoneticDomElements(wordStr, posStr, savedEntry);
+        return returnCandidates ? { best: savedEntry, candidates: ranked.slice(0, 6) } : savedEntry.ipa;
       } else {
-        phoneticNotFound.add(key);
-        return '';
+        phoneticNotFound.add(cacheKey);
+        return returnCandidates ? { best: null, candidates: [] } : '';
       }
     } catch (e) {
-      return '';
+      if (e && e.isRateLimit) throw e;
+      return returnCandidates ? { best: null, candidates: [] } : '';
     } finally {
-      phoneticPending.delete(key);
+      if (!returnCandidates) phoneticPending.delete(cacheKey);
     }
   })();
 
-  phoneticPending.set(key, task);
+  if (!returnCandidates) phoneticPending.set(cacheKey, task);
   return task;
 }
 
 function ensurePhoneticForWord(w) {
   if (!w || !w.word) return;
-  if (getWordPhonetic(w)) return;
-  fetchPhoneticOnline(w.word, false);
+  const entry = getPhoneticEntry(w);
+  if (entry.ipa && entry.src !== 'legacy') return;
+  fetchPhoneticOnline(w.word, false, w.pos, w.meaning, { mode: 'fast' }).catch(() => {});
 }
 
 /* =========================================================
