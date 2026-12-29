@@ -101,7 +101,7 @@ function persistQuizSession() {
     isReviewMode: quiz.isReviewMode,
     label: quiz.label,
     quizType: quiz.quizType,
-    results: quiz.results.map(r => ({ id: r.word.id, status: r.status, responseMs: r.responseMs }))
+    results: quiz.results.map(r => ({ id: r.word.id, status: r.status, responseMs: r.responseMs, quizDir: r.quizDir || null }))
   };
   if (savedSession.index >= savedSession.questionIds.length) {
     clearQuizSession();
@@ -116,6 +116,7 @@ function clearQuizSession() {
 }
 
 function startQuiz(customPool, customLabel, isReviewRun) {
+  resultJumpReturn = null;
   ensureAudioContext();
   const pool = customPool || getFilteredWordsForHome().pool;
   if (!pool || pool.length === 0) return;
@@ -146,6 +147,9 @@ function startQuiz(customPool, customLabel, isReviewRun) {
     memoryHidden: !!settings.memoryMode,
     synExpanded: false,
     posHintRevealed: false,
+    writingHintLevel: 0,
+    writingExHintRevealed: false,
+    lastWritingInput: '',
     undoSnapshot: null
   };
 
@@ -157,6 +161,7 @@ function startQuiz(customPool, customLabel, isReviewRun) {
 
 function resumeQuizSession() {
   if (!savedSession) return;
+  resultJumpReturn = null;
   ensureAudioContext();
   const wordMap = new Map(words.map(w => [w.id, w]));
   const questions = savedSession.questionIds.map(id => wordMap.get(id)).filter(Boolean);
@@ -167,7 +172,7 @@ function resumeQuizSession() {
   }
   const results = (savedSession.results || []).map(r => {
     const w = wordMap.get(r.id);
-    return w ? { word: w, status: r.status, responseMs: (typeof r.responseMs === 'number' ? r.responseMs : null) } : null;
+    return w ? { word: w, status: r.status, responseMs: (typeof r.responseMs === 'number' ? r.responseMs : null), quizDir: r.quizDir || null } : null;
   }).filter(Boolean);
 
   quiz = {
@@ -189,6 +194,9 @@ function resumeQuizSession() {
     memoryHidden: !!settings.memoryMode,
     synExpanded: false,
     posHintRevealed: false,
+    writingHintLevel: 0,
+    writingExHintRevealed: false,
+    lastWritingInput: '',
     undoSnapshot: null
   };
 
@@ -225,7 +233,7 @@ function updateMemoryUI() {
   const banner = document.getElementById('memory-mask-banner');
   if (!bar || !banner || !quiz) return;
 
-  if (!settings.memoryMode || quiz.answered) {
+  if (!settings.memoryMode || quiz.answered || quiz.currentDirection === 'writing') {
     bar.classList.add('hidden');
     banner.classList.add('hidden');
     return;
@@ -238,6 +246,34 @@ function updateMemoryUI() {
     banner.classList.add('hidden');
     bar.textContent = '▲ 選択肢を隠す';
   }
+}
+
+function setQuizPhoneticDisplay(w, allowShow) {
+  const el = document.getElementById('quiz-phonetic-text');
+  if (!el) return;
+  if (!allowShow || !w) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    el.removeAttribute('data-phonetic-word');
+    return;
+  }
+  const ph = getWordPhonetic(w);
+  el.dataset.phoneticWord = normalizePhoneticKey(w.word);
+  el.textContent = ph;
+  el.classList.toggle('hidden', !ph);
+  if (!ph) ensurePhoneticForWord(w);
+}
+
+function handleWritingSubmit() {
+  if (!quiz || quiz.answered || quiz.currentDirection !== 'writing') return;
+  const inp = document.getElementById('input-writing-answer');
+  const val = inp ? inp.value.trim() : '';
+  if (!val) {
+    showToast('英単語を入力するか、パスを押してください');
+    if (inp) inp.focus();
+    return;
+  }
+  handleAnswer(null, false, val);
 }
 
 function renderQuestion() {
@@ -253,9 +289,12 @@ function renderQuestion() {
   quiz.questionShownAt = Date.now();
   quiz.synExpanded = false;
   quiz.posHintRevealed = false;
+  quiz.writingHintLevel = 0;
+  quiz.writingExHintRevealed = false;
+  quiz.lastWritingInput = '';
   quiz.undoSnapshot = null;
   quiz.memoryHidden = !!settings.memoryMode;
-  quiz.currentChoices = buildChoices(w);
+  quiz.currentChoices = (quiz.quizType === 'writing') ? [] : buildChoices(w);
 
   let dir = quiz.quizType;
   if (dir === 'random') dir = Math.random() < 0.5 ? 'en2ja' : 'ja2en';
@@ -298,6 +337,7 @@ function renderQuestion() {
   if (modeBadge) {
     if (dir === 'cloze') { modeBadge.textContent = '例文穴埋め'; modeBadge.classList.remove('hidden'); }
     else if (dir === 'listening') { modeBadge.textContent = 'リスニング'; modeBadge.classList.remove('hidden'); }
+    else if (dir === 'writing') { modeBadge.textContent = 'ライティング'; modeBadge.classList.remove('hidden'); }
     else { modeBadge.classList.add('hidden'); }
   }
 
@@ -305,7 +345,7 @@ function renderQuestion() {
     qText.className = 'quiz-question-text';
     if (dir === 'en2ja') {
       qText.textContent = w.word;
-    } else if (dir === 'ja2en') {
+    } else if (dir === 'ja2en' || dir === 'writing') {
       qText.textContent = w.meaning;
       qText.classList.add('ja-mode');
     } else if (dir === 'cloze') {
@@ -316,6 +356,9 @@ function renderQuestion() {
       qText.classList.add('ja-mode');
     }
   }
+
+  // 出題中の発音記号（ネタバレ防止のため英→日のみ表示）
+  setQuizPhoneticDisplay(w, dir === 'en2ja');
 
   if (speakBtn) {
     speakBtn.classList.remove('listen-main');
@@ -331,18 +374,57 @@ function renderQuestion() {
     }
   }
 
-  const listEl = document.getElementById('choices-list');
-  if (listEl) {
-    const hideIdClass = settings.showChoiceId ? '' : ' hidden';
-    listEl.innerHTML = quiz.currentChoices.map((c, idx) => {
-      const label = (dir === 'en2ja' || dir === 'listening') ? c.meaning : c.word;
-      return `<button type="button" class="choice-btn" data-choice-id="${c.id}">
-        <span class="choice-num">${idx + 1}</span>
-        <span class="choice-id-tag${hideIdClass}">No.${c.id}</span>
-        <span>${escapeHtml(label)}</span>
-        <span class="choice-mark" aria-hidden="true"></span>
-      </button>`;
-    }).join('');
+  const choicesContainer = document.getElementById('choices-container');
+  const writingContainer = document.getElementById('writing-container');
+  const isWriting = (dir === 'writing');
+  if (choicesContainer) choicesContainer.classList.toggle('hidden', isWriting);
+  if (writingContainer) writingContainer.classList.toggle('hidden', !isWriting);
+
+  if (isWriting) {
+    const wInput = document.getElementById('input-writing-answer');
+    const wSubmit = document.getElementById('btn-writing-submit');
+    const wHintBtn = document.getElementById('btn-writing-hint');
+    const wExBtn = document.getElementById('btn-writing-ex-hint');
+    const wSpeakBtn = document.getElementById('btn-writing-speak-hint');
+    const wHintBar = document.getElementById('writing-hint-bar');
+    const wExBox = document.getElementById('writing-ex-hint-box');
+    const wDiffBox = document.getElementById('writing-diff-box');
+    const clozePreview = makeClozeSentence(w.example, w.word);
+
+    if (wInput) {
+      wInput.value = '';
+      wInput.disabled = false;
+      wInput.classList.remove('is-correct', 'is-wrong');
+      setTimeout(() => { try { wInput.focus(); } catch (e) {} }, 30);
+    }
+    if (wSubmit) wSubmit.disabled = false;
+    if (wHintBtn) {
+      wHintBtn.disabled = false;
+      wHintBtn.textContent = 'ヒント（文字数・頭文字）';
+    }
+    if (wExBtn) {
+      wExBtn.disabled = false;
+      wExBtn.classList.toggle('hidden', !clozePreview);
+      wExBtn.textContent = '例文ヒント';
+    }
+    if (wSpeakBtn) wSpeakBtn.disabled = false;
+    if (wHintBar) { wHintBar.classList.add('hidden'); wHintBar.textContent = ''; }
+    if (wExBox) { wExBox.classList.add('hidden'); wExBox.textContent = ''; }
+    if (wDiffBox) { wDiffBox.classList.add('hidden'); wDiffBox.innerHTML = ''; }
+  } else {
+    const listEl = document.getElementById('choices-list');
+    if (listEl) {
+      const hideIdClass = settings.showChoiceId ? '' : ' hidden';
+      listEl.innerHTML = quiz.currentChoices.map((c, idx) => {
+        const label = (dir === 'en2ja' || dir === 'listening') ? c.meaning : c.word;
+        return `<button type="button" class="choice-btn" data-choice-id="${c.id}">
+          <span class="choice-num">${idx + 1}</span>
+          <span class="choice-id-tag${hideIdClass}">No.${c.id}</span>
+          <span>${escapeHtml(label)}</span>
+          <span class="choice-mark" aria-hidden="true"></span>
+        </button>`;
+      }).join('');
+    }
   }
 
   const fb = document.getElementById('quiz-feedback');
@@ -358,15 +440,21 @@ function renderQuestion() {
   }
 }
 
-function handleAnswer(choiceId, isPass) {
+function handleAnswer(choiceId, isPass, writingInput) {
   if (!quiz || quiz.answered) return;
   ensureAudioContext();
 
   const target = quiz.questions[quiz.index];
-  const status = isPass ? 'pass' : (choiceId === target.id ? 'correct' : 'wrong');
+  const isWriting = (quiz.currentDirection === 'writing');
+  const status = isPass
+    ? 'pass'
+    : (isWriting
+      ? (isWritingAnswerCorrect(writingInput, target.word) ? 'correct' : 'wrong')
+      : (choiceId === target.id ? 'correct' : 'wrong'));
   const isCorrect = (status === 'correct');
-  const responseMs = quiz.questionShownAt ? Math.min(60000, Math.max(0, Date.now() - quiz.questionShownAt)) : null;
-  const isSlowAnswer = isCorrect && typeof responseMs === 'number' && responseMs > getInstantThresholdMs();
+  const rawResponseMs = quiz.questionShownAt ? Math.min(60000, Math.max(0, Date.now() - quiz.questionShownAt)) : null;
+  const responseMs = isWriting ? null : rawResponseMs;
+  const isSlowAnswer = !isWriting && isCorrect && typeof responseMs === 'number' && responseMs > getInstantThresholdMs();
 
   // 取り消し（巻き戻し）用スナップショットを保存
   const todayKey = formatDateKey(new Date());
@@ -385,13 +473,16 @@ function handleAnswer(choiceId, isPass) {
     prevStreak: quiz.streak,
     prevResultsLen: quiz.results.length,
     prevQuestionText: qTextEl ? qTextEl.textContent : '',
-    prevQuestionClass: qTextEl ? qTextEl.className : 'quiz-question-text'
+    prevQuestionClass: qTextEl ? qTextEl.className : 'quiz-question-text',
+    prevWritingInput: isWriting ? String(writingInput || '') : '',
+    wasEn2Ja: quiz.currentDirection === 'en2ja'
   };
 
   quiz.answered = true;
   quiz.lastChoiceId = isPass ? null : choiceId;
   quiz.lastStatus = status;
   quiz.lastResponseMs = responseMs;
+  quiz.lastWritingInput = isWriting ? String(writingInput || '') : '';
   quiz.memoryHidden = false;
   updateMemoryUI();
 
@@ -407,12 +498,18 @@ function handleAnswer(choiceId, isPass) {
       qText.textContent = target.word;
     }
   }
+  // 回答後はどの形式でも発音記号を表示
+  setQuizPhoneticDisplay(target, true);
 
   const s = getWordStat(target.id);
   s.attempts += 1;
   s.lastAnsweredAt = Date.now();
-  if (typeof responseMs === 'number') {
+  if (isWriting) {
+    delete s.lastResponseMs;
+    s.lastMode = 'writing';
+  } else if (typeof responseMs === 'number') {
     s.lastResponseMs = responseMs;
+    s.lastMode = quiz.currentDirection;
   }
   if (isCorrect) {
     s.correct += 1;
@@ -440,7 +537,7 @@ function handleAnswer(choiceId, isPass) {
   storageSet(KEYS.STATS, stats);
   recordDailyAnswer();
 
-  quiz.results.push({ word: target, status, responseMs });
+  quiz.results.push({ word: target, status, responseMs, quizDir: quiz.currentDirection });
   persistQuizSession();
 
   if (isCorrect) {
@@ -454,20 +551,58 @@ function handleAnswer(choiceId, isPass) {
   const streakText = document.getElementById('quiz-streak-text');
   if (streakText) streakText.textContent = quiz.streak >= 2 ? `${quiz.streak}連続正解中` : '';
 
-  document.querySelectorAll('#choices-list .choice-btn').forEach(btn => {
-    const cid = Number(btn.dataset.choiceId);
-    const mark = btn.querySelector('.choice-mark');
-    const idTag = btn.querySelector('.choice-id-tag');
-    if (idTag) idTag.classList.remove('hidden');
-    btn.disabled = true;
-    if (cid === target.id) {
-      btn.classList.add('is-correct');
-      if (mark) mark.textContent = '○';
-    } else if (!isPass && cid === choiceId && !isCorrect) {
-      btn.classList.add('is-wrong');
-      if (mark) mark.textContent = '×';
+  if (isWriting) {
+    const wInput = document.getElementById('input-writing-answer');
+    const wSubmit = document.getElementById('btn-writing-submit');
+    const wHintBtn = document.getElementById('btn-writing-hint');
+    const wExBtn = document.getElementById('btn-writing-ex-hint');
+    const wDiffBox = document.getElementById('writing-diff-box');
+    if (wInput) {
+      wInput.disabled = true;
+      wInput.blur();
+      wInput.classList.toggle('is-correct', isCorrect);
+      wInput.classList.toggle('is-wrong', !isCorrect);
     }
-  });
+    if (wSubmit) wSubmit.disabled = true;
+    if (wHintBtn) wHintBtn.disabled = true;
+    if (wExBtn) wExBtn.disabled = true;
+    if (wDiffBox) {
+      const phHtml = renderPhoneticInlineHtml(target);
+      const userRow = isPass
+        ? `<div class="writing-diff-row"><div><span class="writing-diff-label">あなたの回答</span><span class="writing-diff-word" style="color:var(--text-muted);">（パス）</span></div></div>`
+        : (!isCorrect
+          ? `<div class="writing-diff-row"><div><span class="writing-diff-label">あなたの回答</span><span class="writing-diff-word">${renderWritingDiffHtml(writingInput, target.word)}</span></div></div>`
+          : '');
+      wDiffBox.innerHTML = `
+        ${userRow}
+        <div class="writing-diff-row">
+          <div>
+            <span class="writing-diff-label">正解</span>
+            <span class="writing-diff-word diff-ok">${escapeHtml(target.word)}</span>${phHtml}
+          </div>
+          <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(target.word)}" aria-label="発音" style="width:32px;height:32px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          </button>
+        </div>
+      `;
+      wDiffBox.classList.remove('hidden');
+    }
+  } else {
+    document.querySelectorAll('#choices-list .choice-btn').forEach(btn => {
+      const cid = Number(btn.dataset.choiceId);
+      const mark = btn.querySelector('.choice-mark');
+      const idTag = btn.querySelector('.choice-id-tag');
+      if (idTag) idTag.classList.remove('hidden');
+      btn.disabled = true;
+      if (cid === target.id) {
+        btn.classList.add('is-correct');
+        if (mark) mark.textContent = '○';
+      } else if (!isPass && cid === choiceId && !isCorrect) {
+        btn.classList.add('is-wrong');
+        if (mark) mark.textContent = '×';
+      }
+    });
+  }
 
   const progFill = document.getElementById('quiz-progress-fill');
   if (progFill) progFill.style.width = `${((quiz.index + 1) / quiz.questions.length) * 100}%`;
@@ -538,14 +673,35 @@ function undoLastAnswer() {
     qText.textContent = snap.prevQuestionText;
   }
 
-  document.querySelectorAll('#choices-list .choice-btn').forEach(btn => {
-    btn.disabled = false;
-    btn.classList.remove('is-correct', 'is-wrong');
-    const mark = btn.querySelector('.choice-mark');
-    if (mark) mark.textContent = '';
-    const idTag = btn.querySelector('.choice-id-tag');
-    if (idTag) idTag.classList.toggle('hidden', !settings.showChoiceId);
-  });
+  const curWord = quiz.questions[quiz.index];
+  setQuizPhoneticDisplay(curWord, !!snap.wasEn2Ja);
+
+  if (quiz.currentDirection === 'writing') {
+    const wInput = document.getElementById('input-writing-answer');
+    const wSubmit = document.getElementById('btn-writing-submit');
+    const wHintBtn = document.getElementById('btn-writing-hint');
+    const wExBtn = document.getElementById('btn-writing-ex-hint');
+    const wDiffBox = document.getElementById('writing-diff-box');
+    if (wInput) {
+      wInput.disabled = false;
+      wInput.classList.remove('is-correct', 'is-wrong');
+      wInput.value = snap.prevWritingInput || '';
+      setTimeout(() => { try { wInput.focus(); } catch (e) {} }, 20);
+    }
+    if (wSubmit) wSubmit.disabled = false;
+    if (wHintBtn) wHintBtn.disabled = false;
+    if (wExBtn) wExBtn.disabled = false;
+    if (wDiffBox) { wDiffBox.classList.add('hidden'); wDiffBox.innerHTML = ''; }
+  } else {
+    document.querySelectorAll('#choices-list .choice-btn').forEach(btn => {
+      btn.disabled = false;
+      btn.classList.remove('is-correct', 'is-wrong');
+      const mark = btn.querySelector('.choice-mark');
+      if (mark) mark.textContent = '';
+      const idTag = btn.querySelector('.choice-id-tag');
+      if (idTag) idTag.classList.toggle('hidden', !settings.showChoiceId);
+    });
+  }
 
   const fb = document.getElementById('quiz-feedback');
   if (fb) fb.classList.add('hidden');
@@ -605,7 +761,9 @@ function showFeedback(target, status) {
     const secTxt = formatResponseSec(ms);
     let label = '× 不正解';
     if (status === 'correct') {
-      if (typeof ms === 'number') {
+      if (quiz && quiz.currentDirection === 'writing') {
+        label = '○ 正解（時間制限なし）';
+      } else if (typeof ms === 'number') {
         const isSlow = ms > getInstantThresholdMs();
         label = isSlow ? `○ 悩んで正解（${secTxt}）` : `○ 即答（${secTxt}）`;
       } else {
@@ -614,7 +772,7 @@ function showFeedback(target, status) {
     } else if (status === 'pass') {
       label = '— パス（復習に追加）';
     }
-    judge.innerHTML = `<span>${label}</span><span style="font-size:14px;">${escapeHtml(target.word)}</span>`;
+    judge.innerHTML = `<span>${label}</span><span style="font-size:14px;text-align:right;">${escapeHtml(target.word)}${renderPhoneticInlineHtml(target)}</span>`;
   }
   if (statLatest) statLatest.textContent = `累計 ${formatStatShort(target.id)}`;
   if (exEn) exEn.textContent = target.example || '（例文なし）';
@@ -624,12 +782,16 @@ function showFeedback(target, status) {
   if (noteInput) noteInput.value = notes[target.id] || '';
   syncFeedbackQuickButtons(target.id);
 
-  if (choicesList) {
+  const choicesSec = document.getElementById('feedback-choices-section');
+  const isWritingFb = quiz && quiz.currentDirection === 'writing';
+  if (choicesSec) choicesSec.classList.toggle('hidden', isWritingFb);
+
+  if (choicesList && !isWritingFb) {
     choicesList.innerHTML = quiz.currentChoices.map(c => {
       const isTarget = c.id === target.id;
       return `<div class="choice-review-item${isTarget ? ' target' : ''}" data-speak="${escapeHtml(c.word)}">
         <div>
-          <div class="cr-word">${isTarget ? '○ ' : ''}<span class="vocab-id">No.${c.id}</span>${escapeHtml(c.word)}<span class="cr-pos">${escapeHtml(c.pos)}</span></div>
+          <div class="cr-word">${isTarget ? '○ ' : ''}<span class="vocab-id">No.${c.id}</span>${escapeHtml(c.word)}${renderPhoneticInlineHtml(c)}<span class="cr-pos">${escapeHtml(c.pos)}</span></div>
           <div class="cr-meaning">${escapeHtml(c.meaning)}</div>
         </div>
         <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(c.word)}" aria-label="発音" style="width:32px;height:32px;">
@@ -646,7 +808,7 @@ function showFeedback(target, status) {
   }
   if (fb) fb.classList.remove('hidden');
 
-  if (settings.autoSpeak && (quiz.currentDirection === 'ja2en' || quiz.currentDirection === 'cloze')) {
+  if (settings.autoSpeak && (quiz.currentDirection === 'ja2en' || quiz.currentDirection === 'cloze' || quiz.currentDirection === 'writing')) {
     speakEnglish(target.word, false);
   }
 }
@@ -670,7 +832,7 @@ function renderFeedbackSynonyms(target) {
   list.innerHTML = visible.map(sw => `
     <div class="syn-item">
       <div>
-        <div class="cr-word"><span class="vocab-id">No.${sw.id}</span>${escapeHtml(sw.word)}<span class="cr-pos">${escapeHtml(sw.pos)}</span></div>
+        <div class="cr-word"><span class="vocab-id">No.${sw.id}</span>${escapeHtml(sw.word)}${renderPhoneticInlineHtml(sw)}<span class="cr-pos">${escapeHtml(sw.pos)}</span></div>
         <div class="cr-meaning">${escapeHtml(sw.meaning)}</div>
       </div>
       <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(sw.word)}" aria-label="発音" style="width:30px;height:30px;">
@@ -699,6 +861,7 @@ function goNextQuestion() {
 
 function getResultCategory(r) {
   if (r.status !== 'correct') return 'wrong';
+  if (r.quizDir === 'writing') return 'instant';
   if (typeof r.responseMs === 'number' && r.responseMs > getInstantThresholdMs()) {
     return 'slow';
   }
@@ -720,43 +883,48 @@ function renderResultItems() {
   // 遅め正解は時間がかかった順（悩んだ順）に並べる
   groups.slow.sort((a, b) => (b.item.responseMs || 0) - (a.item.responseMs || 0));
 
-  const summaryHtml = `
-    <div class="result-summary-row">
-      <span class="result-summary-pill is-wrong">× 間違い・パス ${groups.wrong.length}</span>
-      <span class="result-summary-pill is-slow">△ ${thresholdSec}秒超え正解 ${groups.slow.length}</span>
-      <span class="result-summary-pill is-instant">○ 即答正解 ${groups.instant.length}</span>
-    </div>
-  `;
+  const isWritingSession = quiz.quizType === 'writing' || (quiz.results.length > 0 && quiz.results.every(r => r.quizDir === 'writing'));
+  const summaryHtml = isWritingSession
+    ? `<div class="result-summary-row">
+        <span class="result-summary-pill is-wrong">× 間違い・パス ${groups.wrong.length}</span>
+        <span class="result-summary-pill is-instant">○ 正解（時間制限なし） ${groups.instant.length}</span>
+      </div>`
+    : `<div class="result-summary-row">
+        <span class="result-summary-pill is-wrong">× 間違い・パス ${groups.wrong.length}</span>
+        <span class="result-summary-pill is-slow">△ ${thresholdSec}秒超え正解 ${groups.slow.length}</span>
+        <span class="result-summary-pill is-instant">○ 即答正解 ${groups.instant.length}</span>
+      </div>`;
 
   const groupMeta = [
     { key: 'wrong',   title: '× 間違えた・パスした問題', cls: 'is-wrong' },
     { key: 'slow',    title: `△ 即答時間（${thresholdSec}秒）を過ぎて正解`, cls: 'is-slow' },
-    { key: 'instant', title: `○ 即答で正解（${thresholdSec}秒以内）`, cls: 'is-instant' }
+    { key: 'instant', title: isWritingSession ? '○ 正解した問題（時間制限なし）' : `○ 即答で正解（${thresholdSec}秒以内）`, cls: 'is-instant' }
   ];
 
   const renderCard = (r, cat, cls) => {
     const w = r.word;
     const symbol = cat === 'wrong' ? (r.status === 'pass' ? '—' : '×') : (cat === 'slow' ? '△' : '○');
-    const secTxt = typeof r.responseMs === 'number' ? formatResponseSec(r.responseMs) : '';
+    const secTxt = (r.quizDir !== 'writing' && typeof r.responseMs === 'number') ? formatResponseSec(r.responseMs) : '';
     const statusLabel = cat === 'wrong'
       ? (r.status === 'pass' ? 'パス' : '不正解')
-      : (cat === 'slow' ? '遅め正解' : '即答');
+      : (cat === 'slow' ? '遅め正解' : (r.quizDir === 'writing' ? '正解' : '即答'));
     const badgeText = secTxt ? `${statusLabel} ${secTxt}` : statusLabel;
 
     const isRev = reviewIds.includes(w.id);
     const isBm = bookmarkedIds.includes(w.id);
     const isMas = masteredIds.includes(w.id);
 
-    return `<div class="result-item-card ${cls}">
+    return `<div class="result-item-card ${cls}" id="result-item-${w.id}">
       <div class="result-item-top">
-        <div class="result-item-main">
+        <div class="result-item-main" data-jump-vocab="${w.id}" role="button" tabindex="0" aria-label="${escapeHtml(w.word)}を単語帳で見る">
           <div class="cr-word">
             <span class="res-symbol ${cls}">${symbol}</span>
-            <span class="res-word-text ${cls}">${escapeHtml(w.word)}</span>
+            <span class="res-word-text ${cls}">${escapeHtml(w.word)}</span>${renderPhoneticInlineHtml(w)}
             <span class="cr-pos">${escapeHtml(w.pos)}</span>
             <span class="res-status-badge ${cls}">${badgeText}</span>
           </div>
           <div class="cr-meaning">${escapeHtml(w.meaning)}（累計 ${formatStatShort(w.id)}）</div>
+          <div class="res-jump-hint">単語帳の No.${w.id} へ飛ぶ →</div>
         </div>
         <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(w.word)}" aria-label="発音" style="width:32px;height:32px;flex-shrink:0;">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
@@ -788,6 +956,7 @@ function finishQuiz() {
   const rate = Math.round((quiz.correctCount / total) * 100);
 
   clearQuizSession();
+  resultJumpReturn = null;
 
   historyList.unshift({
     id: Date.now(),
@@ -834,4 +1003,96 @@ function finishQuiz() {
 
   renderResultItems();
   showView('view-result');
+}
+
+let jumpHighlightTimer = null;
+function pulseHighlightElement(el) {
+  if (!el) return;
+  if (jumpHighlightTimer) {
+    clearTimeout(jumpHighlightTimer);
+    jumpHighlightTimer = null;
+  }
+  document.querySelectorAll('.jump-highlight').forEach(x => x.classList.remove('jump-highlight'));
+  void el.offsetWidth; // アニメーション再トリガー用リフロー
+  el.classList.add('jump-highlight');
+  jumpHighlightTimer = setTimeout(() => {
+    el.classList.remove('jump-highlight');
+    jumpHighlightTimer = null;
+  }, 2400);
+}
+
+function jumpFromResultToVocab(wordId) {
+  const id = Number(wordId);
+  const target = words.find(w => w.id === id);
+  if (!target) {
+    showToast('この単語は単語帳に見つかりませんでした');
+    return;
+  }
+
+  const currentScroll = window.scrollY || window.pageYOffset || 0;
+  const prevState = (resultJumpReturn && resultJumpReturn.active && resultJumpReturn.prevVocabState)
+    ? resultJumpReturn.prevVocabState
+    : Object.assign({}, vocabState);
+
+  resultJumpReturn = {
+    active: true,
+    scrollY: currentScroll,
+    wordId: id,
+    prevVocabState: prevState
+  };
+
+  // 対象単語の100語レベルを番号順・フィルタ解除で開いて確実に表示
+  const targetLevel = Math.max(0, Math.floor((id - 1) / 100));
+  vocabState.search = '';
+  vocabState.pos = 'all';
+  vocabState.flag = 'all';
+  vocabState.sort = 'id-asc';
+  vocabState.level = String(targetLevel);
+
+  const { filtered } = getVocabFilteredList();
+  const targetIdx = filtered.findIndex(w => w.id === id);
+  vocabState.limit = Math.max(100, targetIdx >= 0 ? targetIdx + 10 : 100);
+
+  renderVocab();
+  showView('view-vocab', true);
+
+  setTimeout(() => {
+    const card = document.getElementById(`vocab-card-${id}`);
+    if (card) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pulseHighlightElement(card);
+    } else {
+      window.scrollTo(0, 0);
+    }
+  }, 60);
+}
+
+function returnFromVocabToResult() {
+  if (!resultJumpReturn || !quiz) {
+    resultJumpReturn = null;
+    syncResultReturnBar('view-home');
+    renderHome();
+    showView('view-home');
+    return;
+  }
+
+  const backScrollY = Number(resultJumpReturn.scrollY) || 0;
+  const backWordId = resultJumpReturn.wordId;
+  if (resultJumpReturn.prevVocabState) {
+    vocabState = Object.assign({}, resultJumpReturn.prevVocabState);
+  }
+  resultJumpReturn = null;
+
+  renderResultItems();
+  showView('view-result', true);
+
+  const restoreScroll = () => {
+    window.scrollTo(0, backScrollY);
+  };
+  restoreScroll();
+  setTimeout(() => {
+    restoreScroll();
+    const row = document.getElementById(`result-item-${backWordId}`);
+    if (row) pulseHighlightElement(row);
+  }, 60);
 }

@@ -1866,3 +1866,408 @@ input:focus, select:focus, textarea:focus {
 [data-contrast="high"] .res-status-badge {
   border-color: currentColor;
 }
+
+/* =========================================
+   発音記号（IPA）スタイル
+   ========================================= */
+.phonetic-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-sub);
+  font-family: "Lucida Sans Unicode", "Segoe UI", "Noto Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: 0.02em;
+  margin: -2px 0 8px;
+}
+
+.phonetic-inline {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  font-family: "Lucida Sans Unicode", "Segoe UI", "Noto Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  margin-left: 6px;
+}
+
+.phonetic-inline.empty {
+  display: none;
+}
+
+.input-with-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-with-btn input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* =========================================
+   単語帳：解けた時間／正誤による色分け
+   ========================================= */
+.vocab-status-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.vocab-status-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1.5px solid transparent;
+  background: var(--surface-2);
+  color: var(--text-sub);
+  transition: transform 0.1s, border-color 0.15s;
+}
+
+.vocab-status-pill:active {
+  transform: scale(0.97);
+}
+
+.vocab-status-pill.is-instant {
+  color: var(--correct);
+  background: var(--correct-bg);
+}
+
+.vocab-status-pill.is-slow {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.vocab-status-pill.is-wrong {
+  color: var(--wrong);
+  background: var(--wrong-bg);
+}
+
+.vocab-status-pill.is-unseen {
+  color: var(--text-sub);
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.vocab-status-pill.active-filter {
+  border-color: currentColor;
+  box-shadow: 0 0 0 1px currentColor inset;
+}
+
+.vocab-card.is-instant,
+.vocab-card.is-slow,
+.vocab-card.is-wrong {
+  border-left-width: 4px;
+  border-left-style: solid;
+}
+
+.vocab-card.is-instant {
+  border-left-color: var(--correct-border);
+  background: var(--correct-bg);
+}
+
+.vocab-card.is-slow {
+  border-left-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.vocab-card.is-wrong {
+  border-left-color: var(--wrong-border);
+  background: var(--wrong-bg);
+}
+
+.vocab-card.is-unseen {
+  border-left: 4px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.vocab-status-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 99px;
+  margin-left: 6px;
+  vertical-align: middle;
+  border: 1px solid transparent;
+}
+
+.vocab-status-badge.is-instant {
+  color: var(--correct);
+  background: var(--surface);
+  border-color: var(--correct-border);
+}
+
+.vocab-status-badge.is-slow {
+  color: var(--warn);
+  background: var(--surface);
+  border-color: var(--warn);
+}
+
+.vocab-status-badge.is-wrong {
+  color: var(--wrong);
+  background: var(--surface);
+  border-color: var(--wrong-border);
+}
+
+.vocab-status-badge.is-unseen {
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.vocab-card.is-instant .vocab-word { color: var(--correct); }
+.vocab-card.is-slow .vocab-word { color: var(--warn); }
+.vocab-card.is-wrong .vocab-word { color: var(--wrong); }
+
+/* 高コントラスト・モノクロ表示対策（単語帳色分け） */
+[data-contrast="high"] .vocab-card.is-instant,
+[data-contrast="high"] .vocab-card.is-slow,
+[data-contrast="high"] .vocab-card.is-wrong {
+  background: var(--surface);
+}
+
+[data-contrast="high"] .vocab-card.is-wrong {
+  border-left-width: 6px;
+}
+
+[data-contrast="high"] .vocab-card.is-slow {
+  border-left-style: dashed;
+  border-left-width: 5px;
+}
+
+[data-contrast="high"] .vocab-card.is-wrong .vocab-word {
+  color: var(--text);
+}
+
+[data-contrast="high"] .vocab-status-pill {
+  border-color: currentColor;
+}
+
+/* =========================================
+   ライティング（スペリング）モード
+   ========================================= */
+.writing-container {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.writing-hint-bar {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1.5px dashed var(--accent);
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-align: center;
+  word-break: break-word;
+}
+
+.writing-ex-hint-box {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.writing-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.writing-input-row input {
+  flex: 1;
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 700;
+  padding: 12px 14px;
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+.writing-input-row input.is-correct {
+  background: var(--correct-bg);
+  border-color: var(--correct-border);
+  color: var(--correct);
+}
+
+.writing-input-row input.is-wrong {
+  background: var(--wrong-bg);
+  border-color: var(--wrong-border);
+  color: var(--wrong);
+}
+
+.writing-submit-btn {
+  width: auto;
+  min-width: 82px;
+  padding: 10px 16px;
+  flex-shrink: 0;
+}
+
+.writing-tools-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.writing-diff-box {
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.writing-diff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.writing-diff-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-sub);
+  margin-right: 6px;
+}
+
+.writing-diff-word {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  word-break: break-all;
+}
+
+.diff-ok {
+  color: var(--correct);
+}
+
+.diff-ng {
+  color: var(--wrong);
+  background: var(--wrong-bg);
+  text-decoration: underline wavy var(--wrong);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.diff-miss {
+  color: var(--warn);
+  font-weight: 900;
+}
+
+/* =========================================
+   結果画面 → 単語帳ジャンプ & 見直し復帰バー
+   ========================================= */
+.result-item-main[data-jump-vocab] {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  transition: background-color 0.12s ease;
+}
+
+.result-item-main[data-jump-vocab]:active {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+
+[data-theme="dark"] .result-item-main[data-jump-vocab]:active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.res-jump-hint {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.result-item-card.is-wrong .res-jump-hint {
+  color: var(--wrong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.result-item-card.is-slow .res-jump-hint {
+  color: var(--warn);
+}
+
+.result-item-card.is-instant .res-jump-hint {
+  color: var(--correct);
+  opacity: 0.9;
+}
+
+[data-contrast="high"] .result-item-card .res-jump-hint {
+  color: var(--text);
+}
+
+.result-return-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px));
+  z-index: 28;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-top: 1.5px solid var(--accent);
+  box-shadow: 0 -3px 12px rgba(0, 0, 0, 0.08);
+  display: flex;
+  justify-content: center;
+}
+
+.btn-return-result {
+  width: 100%;
+  max-width: 612px;
+  padding: 11px 16px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 14px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.btn-return-result:active {
+  background: var(--accent-hover);
+}
+
+#view-vocab.has-return-bar {
+  padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 84px);
+}
+
+.vocab-card,
+.result-item-card {
+  scroll-margin-top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 18px);
+}
+
+@keyframes jumpFlash {
+  0%   { box-shadow: 0 0 0 0 var(--accent); transform: scale(1.01); }
+  25%  { box-shadow: 0 0 0 4px var(--accent); transform: scale(1.01); }
+  65%  { box-shadow: 0 0 0 3px var(--accent); transform: scale(1.0); }
+  100% { box-shadow: 0 0 0 0 transparent; transform: scale(1.0); }
+}
+
+.jump-highlight {
+  animation: jumpFlash 2.2s ease-out;
+  outline: 2.5px solid var(--accent);
+  outline-offset: 1px;
+}

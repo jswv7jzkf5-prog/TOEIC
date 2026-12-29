@@ -27,7 +27,19 @@ function applyTheme() {
 /* =========================================================
    8. 画面切替 & モーダル
    ========================================================= */
-function showView(viewId) {
+function syncResultReturnBar(viewId) {
+  const bar = document.getElementById('result-return-bar');
+  const lbl = document.getElementById('return-to-result-label');
+  const vocabView = document.getElementById('view-vocab');
+  const show = !!(viewId === 'view-vocab' && resultJumpReturn && resultJumpReturn.active && quiz);
+  if (bar) bar.classList.toggle('hidden', !show);
+  if (vocabView) vocabView.classList.toggle('has-return-bar', show);
+  if (show && lbl) {
+    lbl.textContent = `見直し画面に戻る（No.${resultJumpReturn.wordId}）`;
+  }
+}
+
+function showView(viewId, skipScrollTop) {
   if (viewId !== 'view-audio') {
     stopAudioPlayer();
   }
@@ -40,6 +52,7 @@ function showView(viewId) {
   const startBar = document.getElementById('fixed-start-bar');
   if (bottomNav) bottomNav.classList.toggle('hidden', isFullMode);
   if (startBar) startBar.classList.toggle('hidden', viewId !== 'view-home');
+  syncResultReturnBar(viewId);
 
   if (!isFullMode) {
     const tabMap = { 'view-home': 'home', 'view-history': 'history', 'view-vocab': 'vocab' };
@@ -48,7 +61,9 @@ function showView(viewId) {
       btn.classList.toggle('active', btn.dataset.tab === activeTab);
     });
   }
-  window.scrollTo(0, 0);
+  if (!skipScrollTop) {
+    window.scrollTo(0, 0);
+  }
 }
 
 function openModal(id) {

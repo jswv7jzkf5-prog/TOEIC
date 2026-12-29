@@ -86,7 +86,8 @@ function exportJsonBackup() {
     historyList,
     dailyLog,
     customWords,
-    deletedIds
+    deletedIds,
+    phoneticCache
   };
   const d = new Date();
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -130,34 +131,46 @@ function renderVocabDebug() {
   `;
 }
 
-function renderVocab() {
-  renderVocabLevelOptions();
-  renderVocabDebug();
+function getVocabBaseFiltered() {
   const q = vocabState.search.trim().toLowerCase();
-  const revSet = new Set(reviewIds);
-  const bmSet = new Set(bookmarkedIds);
-  const masSet = new Set(masteredIds);
-
-  let filtered = words.filter(w => {
+  return words.filter(w => {
     if (q) {
       const matchId = String(w.id).includes(q);
       const matchWord = w.word.toLowerCase().includes(q);
       const matchMean = w.meaning.toLowerCase().includes(q);
       const matchNote = String(notes[w.id] || '').toLowerCase().includes(q);
-      if (!matchId && !matchWord && !matchMean && !matchNote) return false;
+      const matchPh = getWordPhonetic(w).toLowerCase().includes(q);
+      if (!matchId && !matchWord && !matchMean && !matchNote && !matchPh) return false;
     }
     if (vocabState.level !== 'all') {
       const idx = Number(vocabState.level);
       if (w.id < idx * 100 + 1 || w.id > (idx + 1) * 100) return false;
     }
     if (vocabState.pos !== 'all' && normalizePos(w.pos) !== vocabState.pos) return false;
+    return true;
+  });
+}
 
-    if (vocabState.flag === 'acquired') {
+function getVocabFilteredList() {
+  const revSet = new Set(reviewIds);
+  const bmSet = new Set(bookmarkedIds);
+  const masSet = new Set(masteredIds);
+  const base = getVocabBaseFiltered();
+
+  const filtered = base.filter(w => {
+    const cat = getWordColorCategory(w.id);
+    if (vocabState.flag === 'instant') {
+      if (cat !== 'instant') return false;
+    } else if (vocabState.flag === 'slow') {
+      if (cat !== 'slow') return false;
+    } else if (vocabState.flag === 'wrong') {
+      if (cat !== 'wrong') return false;
+    } else if (vocabState.flag === 'unseen') {
+      if (cat !== 'unseen') return false;
+    } else if (vocabState.flag === 'acquired') {
       if (!isAcquiredWord(w.id)) return false;
     } else if (vocabState.flag === 'unacquired') {
       if (isAcquiredWord(w.id)) return false;
-    } else if (vocabState.flag === 'slow') {
-      if (!isSlowWord(w.id)) return false;
     } else if (vocabState.flag === 'weak') {
       const s = getWordStat(w.id);
       const isLow = s.attempts > 0 && (s.correct / s.attempts) < 0.5;
@@ -195,6 +208,45 @@ function renderVocab() {
     return a.id - b.id;
   });
 
+  return { base, filtered };
+}
+
+function renderVocab() {
+  renderVocabLevelOptions();
+  renderVocabDebug();
+  const bmSet = new Set(bookmarkedIds);
+  const masSet = new Set(masteredIds);
+
+  const searchInp = document.getElementById('vocab-search');
+  if (searchInp && document.activeElement !== searchInp && searchInp.value !== vocabState.search) {
+    searchInp.value = vocabState.search;
+  }
+  const posSel = document.getElementById('vocab-filter-pos');
+  if (posSel && posSel.value !== vocabState.pos) posSel.value = vocabState.pos;
+  const flagSel = document.getElementById('vocab-filter-flag');
+  if (flagSel && flagSel.value !== vocabState.flag) flagSel.value = vocabState.flag;
+  const sortSel = document.getElementById('vocab-sort');
+  if (sortSel && sortSel.value !== vocabState.sort) sortSel.value = vocabState.sort;
+
+  const { base, filtered } = getVocabFilteredList();
+
+  // 色分け件数サマリー（クリックでワンタップ絞り込み）
+  const summaryEl = document.getElementById('vocab-status-summary');
+  if (summaryEl) {
+    const counts = { instant: 0, slow: 0, wrong: 0, unseen: 0 };
+    base.forEach(w => { counts[getWordColorCategory(w.id)]++; });
+    const pills = [
+      { key: 'instant', cls: 'is-instant', label: `○ 即答・正解 ${counts.instant}` },
+      { key: 'slow',    cls: 'is-slow',    label: `△ 遅め正解 ${counts.slow}` },
+      { key: 'wrong',   cls: 'is-wrong',   label: `× 解けなかった ${counts.wrong}` },
+      { key: 'unseen',  cls: 'is-unseen',  label: `・未出題 ${counts.unseen}` }
+    ];
+    summaryEl.innerHTML = pills.map(p => {
+      const active = vocabState.flag === p.key ? ' active-filter' : '';
+      return `<button type="button" class="vocab-status-pill ${p.cls}${active}" data-vocab-quick-flag="${p.key}">${p.label}</button>`;
+    }).join('');
+  }
+
   const countLbl = document.getElementById('vocab-count-label');
   if (countLbl) countLbl.textContent = `${filtered.length}語（全${words.length}語中）`;
 
@@ -211,12 +263,20 @@ function renderVocab() {
   const slice = filtered.slice(0, vocabState.limit);
   listEl.innerHTML = slice.map(w => {
     const s = getWordStat(w.id);
+    const cat = getWordColorCategory(w.id);
+    const catCls = `is-${cat}`;
+    const secTxt = typeof s.lastResponseMs === 'number' ? formatResponseSec(s.lastResponseMs) : '';
+    let badgeText = '未出題';
+    if (cat === 'instant') badgeText = s.lastMode === 'writing' ? '○ 書取正解' : (secTxt ? `○ 即答 ${secTxt}` : '○ 即答');
+    else if (cat === 'slow') badgeText = secTxt ? `△ 遅め ${secTxt}` : '△ 遅め';
+    else if (cat === 'wrong') badgeText = s.attempts === 0 ? '× 要復習' : '× 解けず';
+
     const rate = s.attempts ? Math.round((s.correct / s.attempts) * 100) : 0;
     const statHtml = s.attempts === 0
       ? '<span class="mini-stat-text">未出題</span>'
       : `<div class="mini-bar-wrap">
           <div class="mini-bar"><div class="mini-bar-fill" style="width:${rate}%"></div></div>
-          <span class="mini-stat-text">正解 ${s.correct}/${s.attempts}回（${rate}%）${typeof s.lastResponseMs === 'number' ? `・${formatResponseSec(s.lastResponseMs)}` : ''}</span>
+          <span class="mini-stat-text">正解 ${s.correct}/${s.attempts}回（${rate}%）${secTxt ? `・${secTxt}` : ''}</span>
         </div>`;
     const isBm = bmSet.has(w.id);
     const isMas = masSet.has(w.id);
@@ -224,12 +284,14 @@ function renderVocab() {
     const syns = getSynonymsForWord(w);
     const synBtn = syns.length > 0 ? `<button type="button" class="btn-sm" data-toggle-syn="${w.id}">類似語(${syns.length})</button>` : '';
 
-    return `<div class="vocab-card">
+    return `<div class="vocab-card ${catCls}" id="vocab-card-${w.id}">
       <div class="vocab-head">
         <div>
           <span class="vocab-id">No.${w.id}</span>
           <span class="vocab-word">${escapeHtml(w.word)}</span>
+          ${renderPhoneticInlineHtml(w)}
           <span class="cr-pos">${escapeHtml(w.pos)}</span>
+          <span class="vocab-status-badge ${catCls}">${badgeText}</span>
         </div>
         <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(w.word)}" aria-label="発音" style="width:32px;height:32px;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
@@ -258,6 +320,44 @@ function renderVocab() {
     moreBtn.classList.toggle('hidden', remain <= 0);
     moreBtn.textContent = `さらに表示（残り${remain}件）`;
   }
+}
+
+async function runBulkFetchPhonetics() {
+  const btn = document.getElementById('btn-vocab-fetch-phonetics');
+  if (bulkPhoneticRunning) {
+    bulkPhoneticRunning = false;
+    if (btn) btn.textContent = '発音記号を一括取得';
+    showToast('発音記号の取得を停止しました');
+    return;
+  }
+
+  const { filtered } = getVocabFilteredList();
+  const targets = filtered.filter(w => !getWordPhonetic(w));
+  if (targets.length === 0) {
+    showToast('表示中の単語はすべて発音記号が取得済みです');
+    return;
+  }
+
+  bulkPhoneticRunning = true;
+  let fetched = 0;
+  let done = 0;
+  showToast(`未取得 ${targets.length}語の発音記号を取得中...`);
+
+  for (let i = 0; i < targets.length; i++) {
+    if (!bulkPhoneticRunning) break;
+    const w = targets[i];
+    done++;
+    if (btn) btn.textContent = `取得停止（${done}/${targets.length}）`;
+    const ph = await fetchPhoneticOnline(w.word, false);
+    if (ph) fetched++;
+    if (bulkPhoneticRunning && i + 1 < targets.length) {
+      await new Promise(r => setTimeout(r, 280));
+    }
+  }
+
+  bulkPhoneticRunning = false;
+  if (btn) btn.textContent = '発音記号を一括取得';
+  showToast(`発音記号を ${fetched}語 取得しました`);
 }
 
 // RFC4180準拠 CSVパーサ
@@ -293,8 +393,8 @@ function csvEscape(val) {
 }
 
 function exportCsv() {
-  const header = 'level,word,meaning,pos,example,exampleJa';
-  const lines = words.map(w => [w.id, w.word, w.meaning, w.pos, w.example, w.exampleJa].map(csvEscape).join(','));
+  const header = 'level,word,meaning,pos,example,exampleJa,phonetic';
+  const lines = words.map(w => [w.id, w.word, w.meaning, w.pos, w.example, w.exampleJa, getWordPhonetic(w)].map(csvEscape).join(','));
   const csv = '\uFEFF' + [header].concat(lines).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -335,6 +435,7 @@ function importCsv(text) {
       pos: (cols[3] || '').trim(),
       example: (cols[4] || '').trim(),
       exampleJa: (cols[5] || '').trim(),
+      phonetic: (cols[6] || '').trim(),
       isCustom: true
     };
     if (allIds.has(id)) updated++;

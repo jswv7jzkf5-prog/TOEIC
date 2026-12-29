@@ -155,6 +155,7 @@
             <button type="button" class="chip" data-type="random">ランダム</button>
             <button type="button" class="chip" data-type="cloze">例文穴埋め</button>
             <button type="button" class="chip" data-type="listening">リスニング</button>
+            <button type="button" class="chip" data-type="writing">ライティング</button>
           </div>
         </div>
 
@@ -324,6 +325,7 @@
           <span class="pill review hidden" id="quiz-review-badge">復習</span>
         </div>
         <div class="quiz-question-text" id="quiz-question-text"></div>
+        <div class="phonetic-text hidden" id="quiz-phonetic-text"></div>
         <div class="quiz-card-actions">
           <button type="button" class="speak-pill-btn hidden" id="btn-quiz-speak">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
@@ -343,6 +345,22 @@
             <span class="memory-mask-sub">暗記モードON</span>
           </button>
         </div>
+      </section>
+
+      <!-- ライティング入力エリア -->
+      <section class="writing-container hidden" id="writing-container">
+        <div class="writing-hint-bar hidden" id="writing-hint-bar"></div>
+        <div class="writing-ex-hint-box hidden" id="writing-ex-hint-box"></div>
+        <div class="writing-input-row">
+          <input type="text" id="input-writing-answer" placeholder="英単語をスペル入力..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+          <button type="button" class="btn-primary writing-submit-btn" id="btn-writing-submit">回答</button>
+        </div>
+        <div class="writing-tools-row" id="writing-tools-row">
+          <button type="button" class="btn-sm" id="btn-writing-hint">ヒント（文字数・頭文字）</button>
+          <button type="button" class="btn-sm" id="btn-writing-ex-hint">例文ヒント</button>
+          <button type="button" class="btn-sm" id="btn-writing-speak-hint">🔊 発音ヒント</button>
+        </div>
+        <div class="writing-diff-box hidden" id="writing-diff-box"></div>
       </section>
 
       <!-- わからない（パス）ボタン -->
@@ -390,8 +408,10 @@
             <div class="example-ja" id="feedback-example-ja"></div>
           </div>
 
-          <div class="section-label">4択の単語一覧（タップで発音）</div>
-          <div class="choice-review-list" id="feedback-choices-list"></div>
+          <div id="feedback-choices-section">
+            <div class="section-label">4択の単語一覧（タップで発音）</div>
+            <div class="choice-review-list" id="feedback-choices-list"></div>
+          </div>
 
           <div id="feedback-syn-section" class="hidden">
             <div class="section-label" id="feedback-syn-title">類似語</div>
@@ -434,6 +454,7 @@
               <span class="pill" id="fc-word-stat">初出題</span>
             </div>
             <div class="fc-word" id="fc-word-text"></div>
+            <div class="phonetic-text hidden" id="fc-phonetic-text"></div>
             <button type="button" class="speak-pill-btn" id="btn-fc-speak">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
               発音を聞く
@@ -509,6 +530,7 @@
           <span class="pill" id="audio-word-pos"></span>
         </div>
         <div class="audio-word" id="audio-word-text"></div>
+        <div class="phonetic-text hidden" id="audio-phonetic-text"></div>
         <div class="audio-meaning" id="audio-meaning-text"></div>
         <div class="example-box" id="audio-ex-box" style="text-align:left;margin-bottom:0;">
           <div class="example-en" id="audio-example-en"></div>
@@ -648,10 +670,13 @@
         <div class="vocab-row">
           <select id="vocab-filter-flag">
             <option value="all">状態：すべて</option>
-            <option value="acquired">習得済み（正解済み）のみ</option>
-            <option value="unacquired">未習得（未正解・間違い）のみ</option>
-            <option value="slow">反応が遅い（悩んで正解）のみ</option>
-            <option value="weak">苦手・復習のみ</option>
+            <option value="instant">○ すぐ解けた（即答・書取正解）のみ</option>
+            <option value="slow">△ 時間かけて解けた（遅め）のみ</option>
+            <option value="wrong">× 解けなかった（間違い・復習）のみ</option>
+            <option value="unseen">・未出題のみ</option>
+            <option value="acquired">習得済みのみ</option>
+            <option value="unacquired">未習得のみ</option>
+            <option value="weak">苦手・低正答率のみ</option>
             <option value="bookmark">★ブックマークのみ</option>
             <option value="mastered">覚えた除外のみ</option>
             <option value="unmastered">覚えた除外以外</option>
@@ -669,12 +694,14 @@
           <button type="button" class="btn-sm primary" id="btn-vocab-add">＋ 単語を追加</button>
           <button type="button" class="btn-sm" id="btn-csv-import-open">CSVインポート</button>
           <button type="button" class="btn-sm" id="btn-csv-export">CSVエクスポート</button>
+          <button type="button" class="btn-sm" id="btn-vocab-fetch-phonetics">発音記号を一括取得</button>
         </div>
       </section>
 
       <div class="section-label">
         <span id="vocab-count-label">0語</span>
       </div>
+      <div class="vocab-status-summary" id="vocab-status-summary"></div>
       <div id="vocab-list"></div>
       <button type="button" class="btn-secondary hidden" id="btn-vocab-more">さらに表示</button>
 
@@ -684,6 +711,14 @@
         <div id="vocab-debug-body"></div>
       </section>
     </main>
+
+    <!-- 見直し画面へ戻るバー（結果画面から単語帳へジャンプ時のみ表示） -->
+    <div class="result-return-bar hidden" id="result-return-bar">
+      <button type="button" class="btn-return-result" id="btn-return-to-result">
+        <span class="return-arrow">←</span>
+        <span id="return-to-result-label">見直し画面に戻る</span>
+      </button>
+    </div>
 
     <!-- ボトムナビ -->
     <nav class="bottom-nav" id="bottom-nav">
@@ -750,6 +785,13 @@
         <input type="text" id="edit-word-en" placeholder="例: acquire" required>
       </div>
       <div class="form-group">
+        <label for="edit-word-phonetic">発音記号（空欄のまま保存でも自動取得）</label>
+        <div class="input-with-btn">
+          <input type="text" id="edit-word-phonetic" placeholder="例: /əˈkwaɪər/">
+          <button type="button" class="btn-sm" id="btn-fetch-phonetic" style="flex-shrink:0;">自動取得</button>
+        </div>
+      </div>
+      <div class="form-group">
         <label for="edit-word-meaning">意味</label>
         <input type="text" id="edit-word-meaning" placeholder="例: を習得する；を獲得する" required>
       </div>
@@ -804,7 +846,7 @@
     <div class="modal-dialog">
       <h2 class="modal-title">CSVインポート</h2>
       <p style="font-size:12px;color:var(--text-sub);margin:0 0 10px;">
-        形式: <code>level,word,meaning,pos,example,exampleJa</code>（1列目が数値ならIDとして使用。空欄時は自動採番）
+        形式: <code>level,word,meaning,pos,example,exampleJa,phonetic</code>（phoneticは省略可）（1列目が数値ならIDとして使用。空欄時は自動採番）
       </p>
       <div class="form-group">
         <label for="csv-file-input">CSVファイルを選択</label>

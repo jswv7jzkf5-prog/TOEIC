@@ -18,7 +18,8 @@ const KEYS = {
   NOTES: 'toeic_notes_v2',
   HISTORY: 'toeic_history_v2',
   SESSION: 'toeic_session_v2',
-  DAILY_LOG: 'toeic_daily_log_v2'
+  DAILY_LOG: 'toeic_daily_log_v2',
+  PHONETICS: 'toeic_phonetics_v2'
 };
 
 const DEFAULT_SETTINGS = {
@@ -31,7 +32,7 @@ const DEFAULT_SETTINGS = {
   requireInstantForAcquired: true,
   instantThresholdSec: 3, // 2 | 3 | 5
   excludeMastered: true,
-  quizType: 'en2ja',      // 'en2ja' | 'ja2en' | 'random' | 'cloze' | 'listening'
+  quizType: 'en2ja',      // 'en2ja' | 'ja2en' | 'random' | 'cloze' | 'listening' | 'writing'
   questionCount: '10',    // '5' | '10' | '20' | 'all'
   sortOrder: 'smart',     // 'smart' | 'random'
   autoSpeak: false,
@@ -251,6 +252,10 @@ let masteredIds = [];   // number[]
 let notes = {};         // { [id]: string }
 let historyList = [];
 let dailyLog = {};      // { "YYYY-MM-DD": number }
+let phoneticCache = {}; // { [wordLower]: "/.../" }
+const phoneticPending = new Map();
+const phoneticNotFound = new Set();
+let bulkPhoneticRunning = false;
 let savedSession = null;
 
 let vocabState = {
@@ -263,6 +268,7 @@ let vocabState = {
 };
 let pendingDeleteId = null;
 let pendingBackupData = null;
+let resultJumpReturn = null; // { active, scrollY, wordId, prevVocabState }
 
 let quiz = null;
 let smartTimer = null;
@@ -295,6 +301,7 @@ function rawToObj(arr) {
     pos: String(arr[3] || '').trim(),
     example: String(arr[4] || '').trim(),
     exampleJa: String(arr[5] || '').trim(),
+    phonetic: String(arr[6] || '').trim(),
     isCustom: false
   };
 }
@@ -368,6 +375,9 @@ function initData() {
 
   const dl = storageGet(KEYS.DAILY_LOG, {});
   dailyLog = (dl && typeof dl === 'object') ? dl : {};
+
+  const ph = storageGet(KEYS.PHONETICS, {});
+  phoneticCache = (ph && typeof ph === 'object') ? ph : {};
 
   const sess = storageGet(KEYS.SESSION, null);
   savedSession = (sess && Array.isArray(sess.questionIds) && sess.questionIds.length > 0) ? sess : null;
@@ -756,4 +766,224 @@ function saveWordNote(id, text) {
   if (trimmed) notes[id] = trimmed;
   else delete notes[id];
   storageSet(KEYS.NOTES, notes);
+}
+
+/* =========================================================
+   6-B. 発音記号（IPA）管理・自動取得
+   ========================================================= */
+function normalizePhoneticKey(wordStr) {
+  return String(wordStr || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function getWordPhonetic(w) {
+  if (!w) return '';
+  if (w.phonetic && String(w.phonetic).trim()) return String(w.phonetic).trim();
+  const key = normalizePhoneticKey(w.word);
+  return phoneticCache[key] || '';
+}
+
+function updatePhoneticDomElements(wordStr, phonetic) {
+  if (!phonetic) return;
+  const key = normalizePhoneticKey(wordStr);
+  document.querySelectorAll('[data-phonetic-word]').forEach(el => {
+    if (el.dataset.phoneticWord === key) {
+      el.textContent = phonetic;
+      el.classList.remove('hidden', 'empty');
+    }
+  });
+}
+
+function renderPhoneticInlineHtml(w, extraClass) {
+  const key = normalizePhoneticKey(w && w.word);
+  const ph = getWordPhonetic(w);
+  const cls = 'phonetic-inline' + (extraClass ? ' ' + extraClass : '') + (ph ? '' : ' empty');
+  return `<span class="${cls}" data-phonetic-word="${escapeHtml(key)}">${escapeHtml(ph)}</span>`;
+}
+
+function extractPhoneticFromApiEntry(data) {
+  if (!Array.isArray(data) || data.length === 0) return '';
+  let fallback = '';
+  for (let i = 0; i < data.length; i++) {
+    const entry = data[i];
+    if (entry && Array.isArray(entry.phonetics)) {
+      // US発音優先
+      for (let j = 0; j < entry.phonetics.length; j++) {
+        const p = entry.phonetics[j];
+        const txt = p && p.text ? String(p.text).trim() : '';
+        if (!txt) continue;
+        const audio = String(p.audio || '').toLowerCase();
+        if (audio.includes('-us.') || audio.includes('_us')) return txt;
+        if (!fallback) fallback = txt;
+      }
+    }
+    if (!fallback && entry && entry.phonetic && String(entry.phonetic).trim()) {
+      fallback = String(entry.phonetic).trim();
+    }
+  }
+  return fallback;
+}
+
+async function fetchSingleTokenPhonetic(token) {
+  const clean = String(token || '').trim().toLowerCase().replace(/^[^a-z]+|[^a-z']+$/g, '');
+  if (!clean) return '';
+  const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean)}`;
+  const res = await fetch(url);
+  if (!res.ok) return '';
+  const data = await res.json();
+  return extractPhoneticFromApiEntry(data);
+}
+
+async function fetchPhoneticOnline(wordStr, force) {
+  const key = normalizePhoneticKey(wordStr);
+  if (!key) return '';
+  if (!force && phoneticCache[key]) return phoneticCache[key];
+  if (!force && phoneticNotFound.has(key)) return '';
+  if (phoneticPending.has(key)) return phoneticPending.get(key);
+
+  const task = (async () => {
+    try {
+      // 括弧やスラッシュの前の主見出し語を抽出
+      const primary = key.replace(/\([^)]*\)/g, '').split('/')[0].trim();
+      if (!primary) return '';
+
+      let found = '';
+      if (!primary.includes(' ')) {
+        found = await fetchSingleTokenPhonetic(primary);
+      } else {
+        // 熟語・複数語：まずそのまま問い合わせ、無ければ3語以内なら各語を結合
+        found = await fetchSingleTokenPhonetic(primary);
+        if (!found) {
+          const parts = primary.split(/\s+/).filter(Boolean);
+          if (parts.length <= 3) {
+            const results = [];
+            for (let i = 0; i < parts.length; i++) {
+              const p = await fetchSingleTokenPhonetic(parts[i]);
+              if (p) results.push(p.replace(/^\/|\/$/g, ''));
+            }
+            if (results.length === parts.length) {
+              found = '/' + results.join(' ') + '/';
+            }
+          }
+        }
+      }
+
+      if (found) {
+        phoneticCache[key] = found;
+        storageSet(KEYS.PHONETICS, phoneticCache);
+        phoneticNotFound.delete(key);
+        updatePhoneticDomElements(wordStr, found);
+        return found;
+      } else {
+        phoneticNotFound.add(key);
+        return '';
+      }
+    } catch (e) {
+      return '';
+    } finally {
+      phoneticPending.delete(key);
+    }
+  })();
+
+  phoneticPending.set(key, task);
+  return task;
+}
+
+function ensurePhoneticForWord(w) {
+  if (!w || !w.word) return;
+  if (getWordPhonetic(w)) return;
+  fetchPhoneticOnline(w.word, false);
+}
+
+/* =========================================================
+   6-C. 単語帳・結果画面 共通色分けステータス判定
+   ========================================================= */
+function getWordColorCategory(wordId) {
+  const s = getWordStat(wordId);
+  const inReview = reviewIds.includes(wordId);
+  if (s.attempts === 0 && !inReview) return 'unseen';
+  if (inReview || s.streak === 0) return 'wrong';
+  if (isSlowWord(wordId)) return 'slow';
+  return 'instant';
+}
+
+/* =========================================================
+   6-D. ライティング（スペリング）判定・ヒント・差分表示
+   ========================================================= */
+function normalizeWritingText(str) {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/\s+/g, ' ');
+}
+
+function isWritingAnswerCorrect(userInput, targetWordStr) {
+  const u = normalizeWritingText(userInput);
+  if (!u) return false;
+  const raw = String(targetWordStr || '');
+  const candidates = new Set();
+  candidates.add(normalizeWritingText(raw));
+  // 括弧除去版・スラッシュ分割版も許容
+  const noParen = raw.replace(/\([^)]*\)/g, '').replace(/（[^）]*）/g, '');
+  candidates.add(normalizeWritingText(noParen));
+  noParen.split('/').forEach(part => {
+    const n = normalizeWritingText(part);
+    if (n) candidates.add(n);
+  });
+  return candidates.has(u);
+}
+
+function buildWritingHintText(wordStr, level) {
+  const raw = String(wordStr || '').trim();
+  if (!raw) return '';
+  const chars = Array.from(raw);
+  const letterIndices = [];
+  chars.forEach((ch, idx) => {
+    if (/[a-zA-Z]/.test(ch)) letterIndices.push(idx);
+  });
+  const totalLetters = letterIndices.length;
+  const revealSet = new Set();
+
+  if (level >= 1 && totalLetters >= 1) {
+    revealSet.add(letterIndices[0]);
+  }
+  if (level >= 2 && totalLetters >= 3) {
+    revealSet.add(letterIndices[1]);
+  }
+  if (level >= 3 && totalLetters >= 4) {
+    const half = Math.ceil(totalLetters / 2);
+    for (let i = 0; i < half; i++) revealSet.add(letterIndices[i]);
+    revealSet.add(letterIndices[totalLetters - 1]);
+  }
+
+  const masked = chars.map((ch, idx) => {
+    if (!/[a-zA-Z]/.test(ch)) return ch === ' ' ? '  ' : ch;
+    return revealSet.has(idx) ? ch : '_';
+  }).join(' ');
+
+  return `${masked}（${totalLetters}文字）`;
+}
+
+function renderWritingDiffHtml(userInput, correctWord) {
+  const u = String(userInput || '').trim();
+  const c = String(correctWord || '').trim();
+  if (!u) {
+    return `<span class="diff-ng">（未入力）</span>`;
+  }
+  const uChars = Array.from(u);
+  const cChars = Array.from(c);
+  const maxLen = Math.max(uChars.length, cChars.length);
+  let out = '';
+  for (let i = 0; i < maxLen; i++) {
+    const uc = uChars[i];
+    const cc = cChars[i];
+    if (uc !== undefined && cc !== undefined && uc.toLowerCase() === cc.toLowerCase()) {
+      out += `<span class="diff-ok">${escapeHtml(uc)}</span>`;
+    } else if (uc !== undefined) {
+      out += `<span class="diff-ng">${escapeHtml(uc)}</span>`;
+    } else {
+      out += `<span class="diff-miss">_</span>`;
+    }
+  }
+  return out;
 }

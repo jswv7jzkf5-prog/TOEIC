@@ -81,6 +81,14 @@ function renderFlashcard() {
   if (idEl) idEl.textContent = `No.${w.id}`;
   if (statEl) statEl.textContent = formatStatShort(w.id);
   if (wordEl) wordEl.textContent = w.word;
+  const fcPhEl = document.getElementById('fc-phonetic-text');
+  if (fcPhEl) {
+    const ph = getWordPhonetic(w);
+    fcPhEl.dataset.phoneticWord = normalizePhoneticKey(w.word);
+    fcPhEl.textContent = ph;
+    fcPhEl.classList.toggle('hidden', !ph);
+    if (!ph) ensurePhoneticForWord(w);
+  }
   if (hintEl) hintEl.classList.remove('hidden');
   if (backEl) backEl.classList.add('hidden');
 
@@ -287,6 +295,14 @@ function renderAudioCard() {
   if (idEl) idEl.textContent = `No.${w.id}`;
   if (posEl) posEl.textContent = w.pos || '';
   if (wordEl) wordEl.textContent = w.word;
+  const audioPhEl = document.getElementById('audio-phonetic-text');
+  if (audioPhEl) {
+    const ph = getWordPhonetic(w);
+    audioPhEl.dataset.phoneticWord = normalizePhoneticKey(w.word);
+    audioPhEl.textContent = ph;
+    audioPhEl.classList.toggle('hidden', !ph);
+    if (!ph) ensurePhoneticForWord(w);
+  }
   if (meanEl) meanEl.textContent = w.meaning;
   if (exBox) exBox.classList.toggle('hidden', !w.example);
   if (exEn) exEn.textContent = w.example || '';

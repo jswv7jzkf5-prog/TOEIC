@@ -177,6 +177,52 @@ function bindEvents() {
     handleAnswer(Number(btn.dataset.choiceId), false);
   });
 
+  // ライティングモードイベント
+  on('btn-writing-submit', 'click', handleWritingSubmit);
+  on('input-writing-answer', 'keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      handleWritingSubmit();
+    }
+  });
+  on('btn-writing-hint', 'click', () => {
+    if (!quiz || quiz.answered || quiz.currentDirection !== 'writing') return;
+    const w = quiz.questions[quiz.index];
+    quiz.writingHintLevel = Math.min(3, (quiz.writingHintLevel || 0) + 1);
+    const bar = document.getElementById('writing-hint-bar');
+    const btn = document.getElementById('btn-writing-hint');
+    if (bar) {
+      bar.textContent = buildWritingHintText(w.word, quiz.writingHintLevel);
+      bar.classList.remove('hidden');
+    }
+    if (btn) {
+      btn.textContent = quiz.writingHintLevel >= 3 ? 'ヒント最大表示中' : `ヒントを増やす（${quiz.writingHintLevel}/3）`;
+    }
+    const inp = document.getElementById('input-writing-answer');
+    if (inp) inp.focus();
+  });
+  on('btn-writing-ex-hint', 'click', () => {
+    if (!quiz || quiz.answered || quiz.currentDirection !== 'writing') return;
+    const w = quiz.questions[quiz.index];
+    const cloze = makeClozeSentence(w.example, w.word);
+    const box = document.getElementById('writing-ex-hint-box');
+    const btn = document.getElementById('btn-writing-ex-hint');
+    if (box && cloze) {
+      box.textContent = cloze;
+      box.classList.remove('hidden');
+      quiz.writingExHintRevealed = true;
+      if (btn) btn.textContent = '例文表示中';
+    }
+    const inp = document.getElementById('input-writing-answer');
+    if (inp) inp.focus();
+  });
+  on('btn-writing-speak-hint', 'click', () => {
+    if (!quiz || quiz.currentDirection !== 'writing') return;
+    speakEnglish(quiz.questions[quiz.index].word, true);
+    const inp = document.getElementById('input-writing-answer');
+    if (inp && !quiz.answered) inp.focus();
+  });
+
   on('btn-quiz-pass', 'click', () => handleAnswer(null, true));
   on('btn-quiz-undo', 'click', undoLastAnswer);
   on('btn-quiz-pos-hint', 'click', () => {
@@ -362,7 +408,7 @@ function bindEvents() {
     const quizView = document.getElementById('view-quiz');
     if (quiz && quizView && quizView.classList.contains('active')) {
       if (['1', '2', '3', '4'].includes(e.key)) {
-        if (quiz.answered || (settings.memoryMode && quiz.memoryHidden)) return;
+        if (quiz.currentDirection === 'writing' || quiz.answered || (settings.memoryMode && quiz.memoryHidden)) return;
         const idx = Number(e.key) - 1;
         if (quiz.currentChoices[idx]) handleAnswer(quiz.currentChoices[idx].id, false);
       } else if ((e.key === 'Enter' || e.key === ' ') && quiz.answered && !smartTimer) {
@@ -413,18 +459,33 @@ function bindEvents() {
     }
   });
   on('btn-result-retry', 'click', () => startQuiz());
-  on('btn-result-home', 'click', () => { renderHome(); showView('view-home'); });
+  on('btn-result-home', 'click', () => { resultJumpReturn = null; renderHome(); showView('view-home'); });
 
   on('result-items-list', 'click', (e) => {
     const btn = e.target.closest('[data-res-flag]');
-    if (!btn) return;
-    const id = Number(btn.dataset.id);
-    const type = btn.dataset.resFlag;
-    if (type === 'review') toggleIdInArray(reviewIds, id, KEYS.REVIEW);
-    if (type === 'bookmark') toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
-    if (type === 'mastered') toggleIdInArray(masteredIds, id, KEYS.MASTERED);
-    renderResultItems();
+    if (btn) {
+      const id = Number(btn.dataset.id);
+      const type = btn.dataset.resFlag;
+      if (type === 'review') toggleIdInArray(reviewIds, id, KEYS.REVIEW);
+      if (type === 'bookmark') toggleIdInArray(bookmarkedIds, id, KEYS.BOOKMARKS);
+      if (type === 'mastered') toggleIdInArray(masteredIds, id, KEYS.MASTERED);
+      renderResultItems();
+      return;
+    }
+    if (e.target.closest('[data-speak-btn]')) return;
+    const jumpTarget = e.target.closest('[data-jump-vocab]');
+    if (jumpTarget) {
+      jumpFromResultToVocab(Number(jumpTarget.dataset.jumpVocab));
+    }
   });
+  on('result-items-list', 'keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const jumpTarget = e.target.closest('[data-jump-vocab]');
+    if (!jumpTarget) return;
+    e.preventDefault();
+    jumpFromResultToVocab(Number(jumpTarget.dataset.jumpVocab));
+  });
+  on('btn-return-to-result', 'click', returnFromVocabToResult);
 
   // カレンダーマスタップ
   on('study-calendar-grid', 'click', (e) => {
@@ -513,6 +574,10 @@ function bindEvents() {
     dailyLog = (d.dailyLog && typeof d.dailyLog === 'object') ? d.dailyLog : {};
     customWords = Array.isArray(d.customWords) ? d.customWords : [];
     deletedIds = Array.isArray(d.deletedIds) ? d.deletedIds.map(Number).filter(n => !isNaN(n)) : [];
+    if (d.phoneticCache && typeof d.phoneticCache === 'object') {
+      phoneticCache = d.phoneticCache;
+      storageSet(KEYS.PHONETICS, phoneticCache);
+    }
 
     storageSet(KEYS.STATS, stats);
     storageSet(KEYS.REVIEW, reviewIds);
@@ -524,6 +589,7 @@ function bindEvents() {
     storageSet(KEYS.CUSTOM_WORDS, customWords);
     storageSet(KEYS.DELETED_IDS, deletedIds);
     clearQuizSession();
+    resultJumpReturn = null;
 
     rebuildWordsList();
     applyTheme();
@@ -540,6 +606,15 @@ function bindEvents() {
   on('vocab-filter-flag', 'change', (e) => { vocabState.flag = e.target.value; vocabState.limit = 50; renderVocab(); });
   on('vocab-sort', 'change', (e) => { vocabState.sort = e.target.value; vocabState.limit = 50; renderVocab(); });
   on('btn-vocab-more', 'click', () => { vocabState.limit += 50; renderVocab(); });
+  on('vocab-status-summary', 'click', (e) => {
+    const pill = e.target.closest('[data-vocab-quick-flag]');
+    if (!pill) return;
+    const key = pill.dataset.vocabQuickFlag;
+    vocabState.flag = (vocabState.flag === key) ? 'all' : key;
+    vocabState.limit = 50;
+    renderVocab();
+  });
+  on('btn-vocab-fetch-phonetics', 'click', runBulkFetchPhonetics);
 
   on('vocab-list', 'click', (e) => {
     const bmBtn = e.target.closest('[data-vocab-bm]');
@@ -572,7 +647,7 @@ function bindEvents() {
       box.innerHTML = syns.map(sw => `
         <div class="syn-item">
           <div>
-            <div class="cr-word"><span class="vocab-id">No.${sw.id}</span>${escapeHtml(sw.word)}<span class="cr-pos">${escapeHtml(sw.pos)}</span></div>
+            <div class="cr-word"><span class="vocab-id">No.${sw.id}</span>${escapeHtml(sw.word)}${renderPhoneticInlineHtml(sw)}<span class="cr-pos">${escapeHtml(sw.pos)}</span></div>
             <div class="cr-meaning">${escapeHtml(sw.meaning)}</div>
           </div>
           <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(sw.word)}" style="width:30px;height:30px;">
@@ -592,6 +667,7 @@ function bindEvents() {
       document.getElementById('edit-word-original-id').value = w.id;
       document.getElementById('edit-word-id').value = w.id;
       document.getElementById('edit-word-en').value = w.word;
+      document.getElementById('edit-word-phonetic').value = getWordPhonetic(w);
       document.getElementById('edit-word-meaning').value = w.meaning;
       document.getElementById('edit-word-pos').value = w.pos;
       document.getElementById('edit-word-ex').value = w.example;
@@ -625,6 +701,7 @@ function bindEvents() {
     document.getElementById('edit-word-original-id').value = '';
     document.getElementById('edit-word-id').value = getMaxWordId() + 1;
     document.getElementById('edit-word-en').value = '';
+    document.getElementById('edit-word-phonetic').value = '';
     document.getElementById('edit-word-meaning').value = '';
     document.getElementById('edit-word-pos').value = '動詞';
     document.getElementById('edit-word-ex').value = '';
@@ -632,10 +709,32 @@ function bindEvents() {
     openModal('modal-word-editor');
   });
 
+  on('btn-fetch-phonetic', 'click', async () => {
+    const wordInp = document.getElementById('edit-word-en');
+    const phInp = document.getElementById('edit-word-phonetic');
+    const btn = document.getElementById('btn-fetch-phonetic');
+    const wVal = wordInp ? wordInp.value.trim() : '';
+    if (!wVal) {
+      showToast('先に英単語を入力してください');
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = '取得中...'; }
+    const ph = await fetchPhoneticOnline(wVal, true);
+    if (btn) { btn.disabled = false; btn.textContent = '自動取得'; }
+    if (ph) {
+      if (phInp) phInp.value = ph;
+      showToast(`発音記号を取得しました：${ph}`);
+    } else {
+      showToast('発音記号が見つかりませんでした（手入力も可能です）');
+    }
+  });
+
   on('btn-save-word', 'click', () => {
     const origId = document.getElementById('edit-word-original-id').value;
     const id = Number(document.getElementById('edit-word-id').value);
     const word = document.getElementById('edit-word-en').value.trim();
+    const phInpEl = document.getElementById('edit-word-phonetic');
+    const phonetic = phInpEl ? phInpEl.value.trim() : '';
     const meaning = document.getElementById('edit-word-meaning').value.trim();
     const pos = document.getElementById('edit-word-pos').value.trim();
     const example = document.getElementById('edit-word-ex').value.trim();
@@ -651,8 +750,13 @@ function bindEvents() {
       if (builtInWords.some(w => w.id === oid) && !deletedIds.includes(oid)) deletedIds.push(oid);
     }
     customWords = customWords.filter(w => w.id !== id);
-    customWords.push({ id, word, meaning, pos, example, exampleJa, isCustom: true });
+    customWords.push({ id, word, phonetic, meaning, pos, example, exampleJa, isCustom: true });
     deletedIds = deletedIds.filter(d => d !== id);
+
+    if (phonetic) {
+      phoneticCache[normalizePhoneticKey(word)] = phonetic;
+      storageSet(KEYS.PHONETICS, phoneticCache);
+    }
 
     storageSet(KEYS.CUSTOM_WORDS, customWords);
     storageSet(KEYS.DELETED_IDS, deletedIds);
@@ -661,6 +765,21 @@ function bindEvents() {
     renderHome();
     renderVocab();
     showToast('単語を保存しました');
+
+    // 発音記号が空欄だった場合はバックグラウンドで自動取得して反映
+    if (!phonetic) {
+      fetchPhoneticOnline(word, false).then(fetchedPh => {
+        if (!fetchedPh) return;
+        const targetCw = customWords.find(cw => cw.id === id);
+        if (targetCw && !targetCw.phonetic) {
+          targetCw.phonetic = fetchedPh;
+          storageSet(KEYS.CUSTOM_WORDS, customWords);
+          rebuildWordsList();
+          renderVocab();
+          showToast(`発音記号を自動設定しました：${fetchedPh}`);
+        }
+      });
+    }
   });
 
   on('btn-confirm-delete-word', 'click', () => {
