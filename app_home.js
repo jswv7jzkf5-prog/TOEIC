@@ -293,6 +293,8 @@ function renderHome() {
   setChk('toggle-home-smart', settings.smartMode);
   setChk('toggle-home-memory', settings.memoryMode);
   setChk('toggle-home-choice-id', settings.showChoiceId);
+  setChk('toggle-home-etymology', settings.showQuizEtymology);
+  setChk('toggle-home-practice', settings.practiceMode);
   setChk('toggle-home-contrast', settings.highContrast);
 
   // 該当語数 & スタートバーボタン
@@ -315,10 +317,16 @@ function renderHome() {
   }
 
   const isEmpty = pool.length === 0;
-  if (fcBtn) fcBtn.disabled = isEmpty;
+  const isPractice = !!settings.practiceMode;
+  if (fcBtn) {
+    fcBtn.disabled = isEmpty;
+    fcBtn.textContent = isPractice ? 'フラッシュカード（練習）' : 'フラッシュカード';
+    fcBtn.classList.toggle('practice-active', isPractice);
+  }
   if (audioBtn) audioBtn.disabled = isEmpty;
 
   if (startBtn) {
+    startBtn.classList.toggle('practice-active', isPractice && !isEmpty);
     if (isEmpty) {
       startBtn.disabled = true;
       startBtn.textContent = '条件に合う単語がありません';
@@ -328,7 +336,9 @@ function renderHome() {
       const cnt = settings.questionCount === 'all'
         ? pool.length
         : Math.min(reqCnt, pool.length);
-      startBtn.textContent = `クイズを開始（${cnt}問）`;
+      startBtn.textContent = isPractice
+        ? `練習モードで開始（${cnt}問・履歴なし）`
+        : `クイズを開始（${cnt}問）`;
     }
   }
 }

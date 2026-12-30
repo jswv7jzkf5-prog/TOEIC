@@ -25,7 +25,8 @@ function startFlashcard(customPool) {
     ngCount: 0,
     streak: 0,
     ngCards: [],
-    isReviewMode: (settings.mode === 'level' && settings.levelKey === 'review')
+    isReviewMode: (settings.mode === 'level' && settings.levelKey === 'review'),
+    isPracticeMode: !!settings.practiceMode
   };
 
   showView('view-flashcard');
@@ -80,6 +81,8 @@ function renderFlashcard() {
 
   if (idEl) idEl.textContent = `No.${w.id}`;
   if (statEl) statEl.textContent = formatStatShort(w.id);
+  const fcPracBadge = document.getElementById('fc-practice-badge');
+  if (fcPracBadge) fcPracBadge.classList.toggle('hidden', !fc.isPracticeMode);
   if (wordEl) wordEl.textContent = w.word;
   applyPhoneticBlockElement(document.getElementById('fc-phonetic-text'), w);
   if (hintEl) hintEl.classList.remove('hidden');
@@ -140,44 +143,49 @@ function handleFlashcardAnswer(isOk) {
   ensureAudioContext();
   const w = fc.cards[fc.index];
   const responseMs = fc.cardShownAt ? Math.min(60000, Math.max(0, Date.now() - fc.cardShownAt)) : null;
-  const s = getWordStat(w.id);
-  s.attempts += 1;
-  s.lastAnsweredAt = Date.now();
-  if (typeof responseMs === 'number') {
-    s.lastResponseMs = responseMs;
-  }
-
   if (isOk) {
-    s.correct += 1;
-    s.streak += 1;
-    if (typeof responseMs === 'number') {
-      if (typeof s.bestResponseMs !== 'number' || responseMs < s.bestResponseMs) {
-        s.bestResponseMs = responseMs;
-      }
-    }
     fc.okCount += 1;
     fc.streak += 1;
-    if (reviewIds.includes(w.id)) {
-      reviewIds = reviewIds.filter(id => id !== w.id);
-      storageSet(KEYS.REVIEW, reviewIds);
-    }
     const isMilestone = (fc.streak > 0 && fc.streak % 5 === 0);
     playSoundCorrect(fc.streak);
     if (isMilestone) showToast(`${fc.streak}連続OK！`, true);
   } else {
-    s.streak = 0;
     fc.ngCount += 1;
     fc.streak = 0;
     fc.ngCards.push(w);
-    if (!reviewIds.includes(w.id)) {
-      reviewIds.push(w.id);
-      storageSet(KEYS.REVIEW, reviewIds);
-    }
     playSoundWrong();
   }
-  stats[w.id] = s;
-  storageSet(KEYS.STATS, stats);
-  recordDailyAnswer();
+
+  if (!fc.isPracticeMode) {
+    const s = getWordStat(w.id);
+    s.attempts += 1;
+    s.lastAnsweredAt = Date.now();
+    if (typeof responseMs === 'number') {
+      s.lastResponseMs = responseMs;
+    }
+    if (isOk) {
+      s.correct += 1;
+      s.streak += 1;
+      if (typeof responseMs === 'number') {
+        if (typeof s.bestResponseMs !== 'number' || responseMs < s.bestResponseMs) {
+          s.bestResponseMs = responseMs;
+        }
+      }
+      if (reviewIds.includes(w.id)) {
+        reviewIds = reviewIds.filter(id => id !== w.id);
+        storageSet(KEYS.REVIEW, reviewIds);
+      }
+    } else {
+      s.streak = 0;
+      if (!reviewIds.includes(w.id)) {
+        reviewIds.push(w.id);
+        storageSet(KEYS.REVIEW, reviewIds);
+      }
+    }
+    stats[w.id] = s;
+    storageSet(KEYS.STATS, stats);
+    recordDailyAnswer();
+  }
 
   if (isOk) {
     goNextFlashcard();

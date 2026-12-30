@@ -2404,3 +2404,216 @@ input:focus, select:focus, textarea:focus {
   text-align: center;
   padding: 6px;
 }
+/* =========================================
+   語源分割（クイズ出題時）・語源解説（単語帳＆解説）
+   ========================================= */
+.quiz-etymology-split {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.ety-split-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.ety-split-chip.kind-prefix {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.ety-split-chip.kind-root {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.ety-split-chip.kind-suffix {
+  background: var(--surface-2);
+  color: var(--text-sub);
+  border-color: var(--border);
+}
+
+.ety-split-dot,
+.ety-split-sep {
+  color: var(--text-muted);
+  font-weight: 800;
+  font-size: 14px;
+  padding: 0 1px;
+}
+
+/* 単語帳・フィードバックの語源解説ボックス */
+.vocab-etymology {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.ety-parts-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ety-part-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.ety-part-pill.kind-prefix { border-left: 3px solid var(--accent); }
+.ety-part-pill.kind-root   { border-left: 3px solid var(--correct); }
+.ety-part-pill.kind-suffix { border-left: 3px solid var(--warn); }
+.ety-part-pill.kind-word   { border-left: 3px solid var(--accent); }
+
+.ety-part-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.ety-part-text {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.ety-part-mean {
+  font-size: 11.5px;
+  color: var(--text-sub);
+}
+
+.ety-part-plus {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.ety-explain {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-sub);
+}
+
+/* =========================================
+   単語帳：1タップで意味を隠すトグル
+   ========================================= */
+.vocab-meaning-wrap {
+  margin-top: 5px;
+}
+
+button.vocab-meaning {
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  margin-top: 0;
+  border-radius: var(--radius-sm);
+  border: 1px dashed transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.vocab-meaning:hover {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.vocab-meaning-mask-label {
+  display: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+button.vocab-meaning.is-masked {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  justify-content: center;
+}
+
+button.vocab-meaning.is-masked .vocab-meaning-text {
+  display: none;
+}
+
+button.vocab-meaning.is-masked .vocab-meaning-mask-label {
+  display: inline;
+}
+
+/* =========================================
+   クイズ：いつでも1つ前の問題へ戻るボタン
+   ========================================= */
+.quiz-prev-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.btn-prev-q {
+  border-style: solid;
+  color: var(--accent);
+  border-color: var(--border-strong);
+}
+
+/* =========================================
+   練習モード（履歴を残さない）強調スタイル
+   ========================================= */
+.pill.practice {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.btn-primary.practice-active {
+  background-color: var(--warn);
+  border-color: var(--warn);
+  color: #ffffff;
+}
+
+.btn-sub-mode.practice-active {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+[data-contrast="high"] .ety-part-pill,
+[data-contrast="high"] .ety-split-chip {
+  border-width: 1.5px;
+  border-color: var(--border-strong);
+}
+
+[data-contrast="high"] .btn-primary.practice-active {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}

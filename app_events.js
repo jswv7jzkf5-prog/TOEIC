@@ -108,6 +108,11 @@ function bindEvents() {
   bindToggle('toggle-home-smart', 'smartMode', syncQuizTopToggles);
   bindToggle('toggle-home-memory', 'memoryMode', syncQuizTopToggles);
   bindToggle('toggle-home-choice-id', 'showChoiceId');
+  bindToggle('toggle-home-etymology', 'showQuizEtymology');
+  bindToggle('toggle-home-practice', 'practiceMode', () => {
+    renderHome();
+    showToast(settings.practiceMode ? '練習モード：ON（履歴を残しません）' : '練習モード：OFF（通常記録）');
+  });
   bindToggle('toggle-home-contrast', 'highContrast', applyTheme);
 
   // 起動ボタン
@@ -225,6 +230,7 @@ function bindEvents() {
 
   on('btn-quiz-pass', 'click', () => handleAnswer(null, true));
   on('btn-quiz-undo', 'click', undoLastAnswer);
+  on('btn-quiz-prev', 'click', goPrevQuestion);
   on('btn-quiz-pos-hint', 'click', () => {
     if (!quiz) return;
     const w = quiz.questions[quiz.index];
@@ -414,6 +420,9 @@ function bindEvents() {
       } else if ((e.key === 'Enter' || e.key === ' ') && quiz.answered && !smartTimer) {
         e.preventDefault();
         goNextQuestion();
+      } else if (e.key === 'ArrowLeft' && quiz.index > 0) {
+        e.preventDefault();
+        goPrevQuestion();
       }
       return;
     }
@@ -616,8 +625,30 @@ function bindEvents() {
   });
   on('btn-vocab-fetch-phonetics', 'click', () => runBulkFetchPhonetics(false));
   on('btn-vocab-verify-phonetics', 'click', () => runBulkFetchPhonetics(true));
+  on('btn-vocab-toggle-all-meanings', 'click', () => {
+    vocabState.hideAllMeanings = !vocabState.hideAllMeanings;
+    vocabState.hiddenMeaningIds.clear();
+    renderVocab();
+    showToast(vocabState.hideAllMeanings ? '意味をすべて隠しました（タップで個別表示）' : '意味をすべて表示しました');
+  });
 
   on('vocab-list', 'click', (e) => {
+    const meanBtn = e.target.closest('[data-toggle-meaning]');
+    if (meanBtn) {
+      const id = Number(meanBtn.dataset.toggleMeaning);
+      if (vocabState.hiddenMeaningIds.has(id)) {
+        vocabState.hiddenMeaningIds.delete(id);
+      } else {
+        vocabState.hiddenMeaningIds.add(id);
+      }
+      const nowHidden = vocabState.hideAllMeanings
+        ? !vocabState.hiddenMeaningIds.has(id)
+        : vocabState.hiddenMeaningIds.has(id);
+      meanBtn.classList.toggle('is-masked', nowHidden);
+      meanBtn.setAttribute('aria-pressed', nowHidden ? 'true' : 'false');
+      return;
+    }
+
     const bmBtn = e.target.closest('[data-vocab-bm]');
     if (bmBtn) { toggleIdInArray(bookmarkedIds, Number(bmBtn.dataset.vocabBm), KEYS.BOOKMARKS); renderVocab(); return; }
 

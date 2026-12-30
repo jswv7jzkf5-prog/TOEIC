@@ -140,7 +140,9 @@ function getVocabBaseFiltered() {
       const matchMean = w.meaning.toLowerCase().includes(q);
       const matchNote = String(notes[w.id] || '').toLowerCase().includes(q);
       const matchPh = getWordPhonetic(w).toLowerCase().includes(q);
-      if (!matchId && !matchWord && !matchMean && !matchNote && !matchPh) return false;
+      const etyInfo = analyzeWordEtymology(w);
+      const matchEty = !!(etyInfo && etyInfo.searchText && etyInfo.searchText.includes(q));
+      if (!matchId && !matchWord && !matchMean && !matchNote && !matchPh && !matchEty) return false;
     }
     if (vocabState.level !== 'all') {
       const idx = Number(vocabState.level);
@@ -230,6 +232,12 @@ function renderVocab() {
   const sortSel = document.getElementById('vocab-sort');
   if (sortSel && sortSel.value !== vocabState.sort) sortSel.value = vocabState.sort;
 
+  const toggleAllBtn = document.getElementById('btn-vocab-toggle-all-meanings');
+  if (toggleAllBtn) {
+    toggleAllBtn.textContent = vocabState.hideAllMeanings ? '意味をすべて表示' : '意味をすべて隠す';
+    toggleAllBtn.classList.toggle('active-flag', !!vocabState.hideAllMeanings);
+  }
+
   const { base, filtered } = getVocabFilteredList();
 
   // 色分け件数サマリー（クリックでワンタップ絞り込み）
@@ -285,6 +293,10 @@ function renderVocab() {
     const noteTxt = notes[w.id] || '';
     const syns = getSynonymsForWord(w);
     const synBtn = syns.length > 0 ? `<button type="button" class="btn-sm" data-toggle-syn="${w.id}">類似語(${syns.length})</button>` : '';
+    const isMeaningHidden = vocabState.hideAllMeanings
+      ? !vocabState.hiddenMeaningIds.has(w.id)
+      : vocabState.hiddenMeaningIds.has(w.id);
+    const etymologyHtml = renderEtymologyDetailHtml(w);
 
     return `<div class="vocab-card ${catCls}" id="vocab-card-${w.id}">
       <div class="vocab-head">
@@ -299,7 +311,13 @@ function renderVocab() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
         </button>
       </div>
-      <div class="vocab-meaning">${escapeHtml(w.meaning)}</div>
+      <div class="vocab-meaning-wrap">
+        <button type="button" class="vocab-meaning${isMeaningHidden ? ' is-masked' : ''}" data-toggle-meaning="${w.id}" aria-pressed="${isMeaningHidden ? 'true' : 'false'}" title="タップで意味の表示/非表示を切替">
+          <span class="vocab-meaning-text">${escapeHtml(w.meaning)}</span>
+          <span class="vocab-meaning-mask-label">タップで意味を表示</span>
+        </button>
+      </div>
+      ${etymologyHtml}
       ${noteTxt ? `<div class="vocab-note-pill">✎ ${escapeHtml(noteTxt)}</div>` : ''}
       ${w.example ? `<div class="vocab-ex"><div>${escapeHtml(w.example)}</div><div>${escapeHtml(w.exampleJa)}</div></div>` : ''}
       <div class="vocab-foot">

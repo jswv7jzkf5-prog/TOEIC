@@ -268,6 +268,28 @@
 
         <div class="setting-row">
           <div>
+            <div class="setting-label">出題時に語源分割を表示</div>
+            <div class="setting-desc">英単語の下に語源パーツの区切りを表示（意味は解答後に表示）</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-etymology">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">練習モード（履歴を残さない）</div>
+            <div class="setting-desc">忘却曲線に則って出題するが、成績・復習リスト・学習履歴を残さない</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-home-practice">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div>
             <div class="setting-label">高コントラスト／モノクロ強調</div>
             <div class="setting-desc">屋外やモノクロ表示でも見やすい配色</div>
           </div>
@@ -323,8 +345,10 @@
           <span class="pill" id="quiz-word-stat">初出題</span>
           <span class="pill hidden" id="quiz-mode-badge"></span>
           <span class="pill review hidden" id="quiz-review-badge">復習</span>
+          <span class="pill practice hidden" id="quiz-practice-badge">練習モード（履歴保存なし）</span>
         </div>
         <div class="quiz-question-text" id="quiz-question-text"></div>
+        <div class="quiz-etymology-split hidden" id="quiz-etymology-split" aria-label="語源分割"></div>
         <div class="phonetic-text hidden" id="quiz-phonetic-text"></div>
         <div class="quiz-card-actions">
           <button type="button" class="speak-pill-btn hidden" id="btn-quiz-speak">
@@ -362,6 +386,11 @@
         </div>
         <div class="writing-diff-box hidden" id="writing-diff-box"></div>
       </section>
+
+      <!-- いつでも1つ前の問題へ戻る -->
+      <div class="quiz-prev-wrap hidden" id="quiz-prev-wrap">
+        <button type="button" class="btn-pass btn-prev-q" id="btn-quiz-prev">◀ 1つ前の問題へ戻る</button>
+      </div>
 
       <!-- わからない（パス）ボタン -->
       <div class="pass-btn-wrap" id="pass-btn-wrap">
@@ -408,6 +437,11 @@
             <div class="example-ja" id="feedback-example-ja"></div>
           </div>
 
+          <div id="feedback-etymology-section" class="hidden" style="margin-bottom:12px;">
+            <div class="section-label">語源・成り立ち</div>
+            <div id="feedback-etymology-body"></div>
+          </div>
+
           <div id="feedback-choices-section">
             <div class="section-label">4択の単語一覧（タップで発音）</div>
             <div class="choice-review-list" id="feedback-choices-list"></div>
@@ -452,6 +486,7 @@
             <div class="quiz-badges">
               <span class="pill" id="fc-word-id">No.1</span>
               <span class="pill" id="fc-word-stat">初出題</span>
+              <span class="pill practice hidden" id="fc-practice-badge">練習モード（履歴保存なし）</span>
             </div>
             <div class="fc-word" id="fc-word-text"></div>
             <div class="phonetic-text hidden" id="fc-phonetic-text"></div>
@@ -656,7 +691,7 @@
     <!-- ==================== 単語帳画面 ==================== -->
     <main id="view-vocab" class="view">
       <section class="card vocab-controls">
-        <input type="search" id="vocab-search" placeholder="番号・英単語・意味・マイメモで検索...">
+        <input type="search" id="vocab-search" placeholder="番号・英単語・意味・語源・マイメモで検索...">
         <div class="vocab-row">
           <select id="vocab-filter-level"></select>
           <select id="vocab-filter-pos">
@@ -697,6 +732,7 @@
           <button type="button" class="btn-sm" id="btn-csv-export">CSVエクスポート</button>
           <button type="button" class="btn-sm" id="btn-vocab-fetch-phonetics">発音：未取得を取得</button>
           <button type="button" class="btn-sm" id="btn-vocab-verify-phonetics">発音を高精度再検証</button>
+          <button type="button" class="btn-sm" id="btn-vocab-toggle-all-meanings">意味をすべて隠す</button>
         </div>
       </section>
 
