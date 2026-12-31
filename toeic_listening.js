@@ -8,12 +8,16 @@ function _normListenLetter(val) {
 
 window.ToeicPart2 = (() => {
   function buildPrompt(opts) {
-    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
-      ? `Naturally include at least 1-2 of these target TOEIC vocabulary words in the question or choices: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+    const o = opts || {};
+    const seed = o.diversitySeed || ToeicStorage.pickDiversitySeed(2);
+    const diversityBlock = ToeicStorage.formatDiversityPrompt(seed);
+    const mixedVocab = ToeicStorage.mixTargetVocab(o.targetVocab, 2);
+    const vocabHint = mixedVocab.length
+      ? `Optional natural vocabulary hint (use 1 word only if it fits the scenario naturally): ${mixedVocab.map(w => w.word).join(', ')}.`
       : '';
-    return `Create 1 authentic TOEIC Listening Part 2 (Question-Response) item calibrated for target score ${opts.scoreBand}.
+    return `Create 1 authentic TOEIC Listening Part 2 (Question-Response) item calibrated for target score ${o.scoreBand}.
+${diversityBlock}
 ${vocabHint}
-Include realistic TOEIC traps (similar-sounding words, indirect answers, Wh-question vs Yes/No traps).
 Return strictly this JSON schema:
 {
   "questionEn": "Spoken question or statement in natural business English",
@@ -234,17 +238,31 @@ Return strictly this JSON schema:
   }
 
   function buildBatchPrompt(opts, count) {
+    const o = opts || {};
     const n = Math.max(1, Math.min(3, Number(count) || 2));
-    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
-      ? `Spread these target TOEIC vocabulary words across different items naturally: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+    const seeds = (Array.isArray(o.diversitySeeds) && o.diversitySeeds.length >= n)
+      ? o.diversitySeeds.slice(0, n)
+      : ToeicStorage.buildBatchSeeds(2, n);
+    const seedLines = seeds.map((s, i) => `  Item ${i + 1}: Scenario="${s.scenario}" | Pattern="${s.pattern}" | Trap="${s.traps.join(' / ')}"`).join('\n');
+    const ng = seeds[0] && seeds[0].ngList ? seeds[0].ngList : null;
+    const ngText = ng && (ng.topics.length || ng.words.length)
+      ? `Avoid repeating recent topics/words: ${[...ng.topics.slice(0, 8), ...ng.words.slice(0, 10)].join(', ')}.`
       : '';
-    const diffInstr = opts.scoreBand === 'real_mix'
+
+    const mixedVocab = ToeicStorage.mixTargetVocab(o.targetVocab, n);
+    const vocabHint = mixedVocab.length
+      ? `Optional natural vocabulary hint (spread across items only when natural): ${mixedVocab.map(w => w.word).join(', ')}.`
+      : '';
+    const diffInstr = o.scoreBand === 'real_mix'
       ? `Vary difficulty across the ${n} items (mixing from 500, 600, 730, 860+). Set each item's "difficultyBand" accurately to one of "500", "600", "730", "860+".`
-      : `Calibrate all ${n} items for target score ${opts.scoreBand} and set "difficultyBand": "${opts.scoreBand}".`;
+      : `Calibrate all ${n} items for target score ${o.scoreBand} and set "difficultyBand": "${o.scoreBand}".`;
     return `Create ${n} distinct authentic TOEIC Listening Part 2 (Question-Response) items in one JSON object.
 ${diffInstr}
+Assign EACH item a completely different scenario, question type, and trap:
+${seedLines}
+${ngText}
 ${vocabHint}
-Include varied realistic TOEIC traps (similar sounds, indirect answers, Wh-question vs Yes/No). Keep explanations concise.
+Keep explanations concise.
 Return strictly this JSON schema:
 {
   "items": [
@@ -273,10 +291,15 @@ Return strictly this JSON schema:
 
 window.ToeicPart3 = (() => {
   function buildPrompt(opts) {
-    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
-      ? `Naturally weave 2-3 of these TOEIC vocabulary words into the dialogue: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+    const o = opts || {};
+    const seed = o.diversitySeed || ToeicStorage.pickDiversitySeed(3);
+    const diversityBlock = ToeicStorage.formatDiversityPrompt(seed);
+    const mixedVocab = ToeicStorage.mixTargetVocab(o.targetVocab, 2);
+    const vocabHint = mixedVocab.length
+      ? `Optional natural vocabulary hint (weave 1-2 words only if natural for this scenario): ${mixedVocab.map(w => w.word).join(', ')}.`
       : '';
-    return `Create 1 authentic TOEIC Listening Part 3 conversation (6-8 turns, 2 speakers: a woman and a man in a workplace/daily business scenario) with 3 multiple-choice questions calibrated for target score ${opts.scoreBand}.
+    return `Create 1 authentic TOEIC Listening Part 3 conversation (6-8 turns, 2 speakers: a woman and a man in a workplace/daily business scenario) with 3 multiple-choice questions calibrated for target score ${o.scoreBand}.
+${diversityBlock}
 ${vocabHint}
 Return strictly this JSON schema:
 {
@@ -552,10 +575,15 @@ Return strictly this JSON schema:
 
 window.ToeicPart4 = (() => {
   function buildPrompt(opts) {
-    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
-      ? `Naturally weave 2-3 of these TOEIC vocabulary words into the talk: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+    const o = opts || {};
+    const seed = o.diversitySeed || ToeicStorage.pickDiversitySeed(4);
+    const diversityBlock = ToeicStorage.formatDiversityPrompt(seed);
+    const mixedVocab = ToeicStorage.mixTargetVocab(o.targetVocab, 2);
+    const vocabHint = mixedVocab.length
+      ? `Optional natural vocabulary hint (weave 1-2 words only if natural for this talk): ${mixedVocab.map(w => w.word).join(', ')}.`
       : '';
-    return `Create 1 authentic TOEIC Listening Part 4 short talk (announcement, voicemail, tour guide, radio broadcast, or meeting excerpt; 5-7 sentences) with 3 multiple-choice questions calibrated for target score ${opts.scoreBand}.
+    return `Create 1 authentic TOEIC Listening Part 4 short talk (5-7 sentences) with 3 multiple-choice questions calibrated for target score ${o.scoreBand}.
+${diversityBlock}
 ${vocabHint}
 Return strictly this JSON schema:
 {

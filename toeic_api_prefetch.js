@@ -230,12 +230,12 @@ window.ToeicAPI = (() => {
 
   async function generateProblem(promptText, opts) {
     const o = typeof opts === 'string' ? { systemText: opts } : (opts || {});
-    const sys = o.systemText || 'You are an expert TOEIC test writer and Japanese English teacher. Return strictly valid JSON only, without markdown fences or extra commentary. Keep every Japanese translation and explanation clear, accurate, and concise.';
+    const sys = o.systemText || 'You are an expert TOEIC test writer and Japanese English teacher. Strictly follow any diversity constraints (scenario, question pattern, trap style, NG list, and varied names). Return strictly valid JSON only, without markdown fences or extra commentary. Keep every Japanese translation and explanation clear, accurate, and concise.';
     const res = await requestGemini({
       systemInstruction: sys,
       contents: [{ role: 'user', parts: [{ text: promptText }] }],
       expectJson: true,
-      temperature: 0.85,
+      temperature: typeof o.temperature === 'number' ? o.temperature : 0.9,
       taskType: o.taskType || 'short_gen',
       retries: typeof o.retries === 'number' ? o.retries : 1,
       timeoutMs: o.timeoutMs || 45000,
@@ -385,6 +385,29 @@ window.ToeicPrefetch = (() => {
     return inflight.has(makeKey(part, opts));
   }
 
+  // バッチ取得・先読み結果にシードを紐づけ、重複を軽く回避しつつNG履歴にも反映
+  function attachDiversityAndRecord(part, res, seeds) {
+    const arr = (Array.isArray(res) ? res : [res]).filter(Boolean);
+    const out = [];
+    const seenTopics = new Set();
+    arr.forEach((it, idx) => {
+      const seed = (Array.isArray(seeds) && seeds[idx]) ? seeds[idx] : (it._diversitySeed || null);
+      if (seed && !it._diversitySeed) it._diversitySeed = seed;
+      const entry = ToeicStorage.extractDiversityFromProblem(part, it, '');
+      const topicKey = entry && entry.topic ? entry.topic.toLowerCase() : '';
+      if (topicKey && seenTopics.has(topicKey)) {
+        if (arr.length > 1) return;
+      }
+      if (topicKey) seenTopics.add(topicKey);
+      if (entry && !it._recordedDiversity) {
+        ToeicStorage.recordDiversityEntry(part, entry);
+        it._recordedDiversity = true;
+      }
+      out.push(it);
+    });
+    return out.length ? out : arr;
+  }
+
   function pushItems(key, items) {
     const valid = (Array.isArray(items) ? items : [items]).filter(Boolean);
     if (!valid.length) return;
@@ -439,11 +462,30 @@ window.ToeicPrefetch = (() => {
     const canBatch = (Number(part) === 2 || Number(part) === 5) && need >= 2;
     const reqCount = canBatch ? Math.min(3, need) : 1;
 
+    const existing = getStockList(key);
+    const excludeScenarios = existing.map(x => x && x._diversitySeed && x._diversitySeed.scenario).filter(Boolean);
+    const excludePatterns = existing.map(x => x && x._diversitySeed && x._diversitySeed.pattern).filter(Boolean);
+    const seeds = ToeicStorage.buildBatchSeeds(Number(part), reqCount, { excludeScenarios, excludePatterns });
+    const genOpts = Object.assign({}, opts, {
+      diversitySeed: seeds[0],
+      diversitySeeds: seeds
+    });
+
     const p = Promise.resolve()
-      .then(() => generatorFn(opts, { part: Number(part), count: reqCount, isBackground: true, retries: 0 }))
+      .then(() => generatorFn(genOpts, {
+        part: Number(part),
+        count: reqCount,
+        isBackground: true,
+        retries: 0,
+        diversitySeed: seeds[0],
+        diversitySeeds: seeds
+      }))
       .then(res => {
         inflight.delete(key);
-        if (res) pushItems(key, res);
+        if (res) {
+          const stamped = attachDiversityAndRecord(part, res, seeds);
+          pushItems(key, stamped);
+        }
         notify();
         return Array.isArray(res) ? res : (res ? [res] : []);
       })
@@ -484,8 +526,18 @@ window.ToeicPrefetch = (() => {
       }
     }
 
-    const res = await generatorFn(opts, { part: Number(part), count: 1, isBackground: false, retries: 1, signal: o.signal });
-    const list = (Array.isArray(res) ? res : [res]).filter(Boolean);
+    const seed = ToeicStorage.pickDiversitySeed(Number(part));
+    const genOpts = Object.assign({}, opts, { diversitySeed: seed, diversitySeeds: [seed] });
+    const res = await generatorFn(genOpts, {
+      part: Number(part),
+      count: 1,
+      isBackground: false,
+      retries: 1,
+      signal: o.signal,
+      diversitySeed: seed,
+      diversitySeeds: [seed]
+    });
+    const list = attachDiversityAndRecord(part, res, [seed]);
     if (!list.length) throw new Error('問題データを取得できませんでした');
     const first = list.shift();
     if (list.length) pushItems(key, list);

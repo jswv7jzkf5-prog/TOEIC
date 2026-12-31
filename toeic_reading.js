@@ -8,10 +8,15 @@ function _normReadLetter(val) {
 
 window.ToeicPart5 = (() => {
   function buildPrompt(opts) {
-    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
-      ? `Incorporate at least 1 of these target TOEIC vocabulary words (either as the correct answer or in the sentence context): ${opts.targetVocab.map(w => w.word).join(', ')}.`
+    const o = opts || {};
+    const seed = o.diversitySeed || ToeicStorage.pickDiversitySeed(5);
+    const diversityBlock = ToeicStorage.formatDiversityPrompt(seed);
+    const mixedVocab = ToeicStorage.mixTargetVocab(o.targetVocab, 2);
+    const vocabHint = mixedVocab.length
+      ? `Optional natural vocabulary hint (use 1 word only if it fits the assigned grammar/scenario naturally): ${mixedVocab.map(w => w.word).join(', ')}.`
       : '';
-    return `Create 1 authentic TOEIC Reading Part 5 (Incomplete Sentences) question calibrated for target score ${opts.scoreBand}.
+    return `Create 1 authentic TOEIC Reading Part 5 (Incomplete Sentences) question calibrated for target score ${o.scoreBand}.
+${diversityBlock}
 ${vocabHint}
 Use "_______" for the single blank.
 For ALL 4 choices, always provide concise Japanese meaning WITH part of speech (e.g., "承認する（動）", "承認（名）").
@@ -171,15 +176,29 @@ Return strictly this JSON schema:
   }
 
   function buildBatchPrompt(opts, count) {
+    const o = opts || {};
     const n = Math.max(1, Math.min(3, Number(count) || 3));
-    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
-      ? `Spread these target TOEIC vocabulary words naturally across different items: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+    const seeds = (Array.isArray(o.diversitySeeds) && o.diversitySeeds.length >= n)
+      ? o.diversitySeeds.slice(0, n)
+      : ToeicStorage.buildBatchSeeds(5, n);
+    const seedLines = seeds.map((s, i) => `  Item ${i + 1}: Scenario="${s.scenario}" | Grammar/Category="${s.pattern}" | Trap="${s.traps.join(' / ')}"`).join('\n');
+    const ng = seeds[0] && seeds[0].ngList ? seeds[0].ngList : null;
+    const ngText = ng && (ng.topics.length || ng.words.length)
+      ? `Avoid repeating recent topics/answer words: ${[...ng.topics.slice(0, 8), ...ng.words.slice(0, 12)].join(', ')}.`
       : '';
-    const diffInstr = opts.scoreBand === 'real_mix'
+
+    const mixedVocab = ToeicStorage.mixTargetVocab(o.targetVocab, n);
+    const vocabHint = mixedVocab.length
+      ? `Optional natural vocabulary hint (spread across items only if natural): ${mixedVocab.map(w => w.word).join(', ')}.`
+      : '';
+    const diffInstr = o.scoreBand === 'real_mix'
       ? `Vary difficulty across the ${n} items (mixing from 500, 600, 730, 860+). Set each item's "difficultyBand" accurately to one of "500", "600", "730", "860+".`
-      : `Calibrate all ${n} items for target score ${opts.scoreBand} and set "difficultyBand": "${opts.scoreBand}".`;
-    return `Create ${n} distinct authentic TOEIC Reading Part 5 (Incomplete Sentences) questions in one JSON object (vary grammar/pos/vocabulary categories).
+      : `Calibrate all ${n} items for target score ${o.scoreBand} and set "difficultyBand": "${o.scoreBand}".`;
+    return `Create ${n} distinct authentic TOEIC Reading Part 5 (Incomplete Sentences) questions in one JSON object.
 ${diffInstr}
+Assign EACH item a completely different scenario, grammar category, and trap:
+${seedLines}
+${ngText}
 ${vocabHint}
 Use "_______" for the single blank. For ALL 4 choices in every item, provide concise Japanese meaning WITH part of speech (e.g., "承認する（動）"). Keep explanations concise.
 Return strictly this JSON schema:
@@ -212,10 +231,15 @@ Return strictly this JSON schema:
 
 window.ToeicPart6 = (() => {
   function buildPrompt(opts) {
-    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
-      ? `Naturally include 2-3 of these TOEIC vocabulary words in the passage: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+    const o = opts || {};
+    const seed = o.diversitySeed || ToeicStorage.pickDiversitySeed(6);
+    const diversityBlock = ToeicStorage.formatDiversityPrompt(seed);
+    const mixedVocab = ToeicStorage.mixTargetVocab(o.targetVocab, 2);
+    const vocabHint = mixedVocab.length
+      ? `Optional natural vocabulary hint (include 1-2 words only if natural for this document): ${mixedVocab.map(w => w.word).join(', ')}.`
       : '';
-    return `Create 1 authentic TOEIC Reading Part 6 (Text Completion) business document (email, notice, memo, or letter) with 4 numbered blanks [1], [2], [3], [4], calibrated for target score ${opts.scoreBand}.
+    return `Create 1 authentic TOEIC Reading Part 6 (Text Completion) business document with 4 numbered blanks [1], [2], [3], [4], calibrated for target score ${o.scoreBand}.
+${diversityBlock}
 Make blank [3] or [4] a full-sentence insertion question (文挿入問題), and the others grammar/vocabulary/discourse marker questions.
 Provide concise Japanese meaning/translation ("textJa") for EVERY SINGLE choice in EVERY blank.
 ${vocabHint}
@@ -452,14 +476,17 @@ Return strictly this JSON schema:
 })();
 
 window.ToeicPart7 = (() => {
-  const DOC_STYLES = ['email', 'article', 'chat', 'notice'];
-
   function buildPrompt(opts) {
-    const style = DOC_STYLES[Math.floor(Math.random() * DOC_STYLES.length)];
-    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
-      ? `Naturally include 3-4 of these TOEIC vocabulary words in the passage: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+    const o = opts || {};
+    const seed = o.diversitySeed || ToeicStorage.pickDiversitySeed(7);
+    const style = seed.docStyle || ['email', 'article', 'chat', 'notice'][Math.floor(Math.random() * 4)];
+    const diversityBlock = ToeicStorage.formatDiversityPrompt(seed);
+    const mixedVocab = ToeicStorage.mixTargetVocab(o.targetVocab, 2);
+    const vocabHint = mixedVocab.length
+      ? `Optional natural vocabulary hint (weave 1-2 words only if natural for this passage): ${mixedVocab.map(w => w.word).join(', ')}.`
       : '';
-    return `Create 1 authentic TOEIC Reading Part 7 single-passage set (style: "${style}", 130-190 English words) with 3 multiple-choice comprehension questions (including at least 1 paraphrase or inference question) calibrated for target score ${opts.scoreBand}.
+    return `Create 1 authentic TOEIC Reading Part 7 single-passage set (style: "${style}", 130-190 English words) with 3 multiple-choice comprehension questions (including at least 1 paraphrase or inference question) calibrated for target score ${o.scoreBand}.
+${diversityBlock}
 Provide concise Japanese translation ("textJa") for EVERY SINGLE choice in EVERY question.
 ${vocabHint}
 Return strictly this JSON schema:
