@@ -1,6 +1,6 @@
 'use strict';
 
-/* toeic_api_prefetch.js : Gemini REST API通信（構造化JSON・リトライ・追加質問チャット）＋バックグラウンド先読み生成 */
+/* toeic_api_prefetch.js : Gemini REST API通信（構造化JSON・リトライ・単語辞書自動取得・追加質問）＋先読み生成 */
 
 window.ToeicAPI = (() => {
   const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models/';
@@ -37,7 +37,7 @@ window.ToeicAPI = (() => {
     return msg ? `APIエラー (${status}): ${msg}` : `通信エラーが発生しました (${status})`;
   }
 
-  async function requestGemini({ contents, systemInstruction, expectJson = false, temperature = 0.8, retries = 2 }) {
+  async function requestGemini({ contents, systemInstruction, expectJson = false, temperature = 0.8, maxOutputTokens, retries = 2 }) {
     const settings = ToeicStorage.getSettings();
     const apiKey = String(settings.apiKey || '').trim();
     if (!apiKey) {
@@ -50,7 +50,7 @@ window.ToeicAPI = (() => {
       contents,
       generationConfig: {
         temperature,
-        maxOutputTokens: expectJson ? 4096 : 1200
+        maxOutputTokens: maxOutputTokens || (expectJson ? 5120 : 1200)
       }
     };
     if (systemInstruction) {
@@ -97,13 +97,39 @@ window.ToeicAPI = (() => {
   }
 
   async function generateProblem(promptText, systemText) {
-    const sys = systemText || 'You are an expert TOEIC test writer and Japanese English teacher. Return strictly valid JSON only, without markdown fences or extra commentary.';
+    const sys = systemText || 'You are an expert TOEIC test writer and Japanese English teacher. Return strictly valid JSON only, without markdown fences or extra commentary. Ensure every explanation and Japanese translation is clear, accurate, and beginner-friendly.';
     return requestGemini({
       systemInstruction: sys,
       contents: [{ role: 'user', parts: [{ text: promptText }] }],
       expectJson: true,
       temperature: 0.85,
+      maxOutputTokens: 5120,
       retries: 2
+    });
+  }
+
+  // 未登録単語をその場で単語帳登録するために意味・品詞・米音IPA・例文を自動取得
+  async function lookupWordInfo(rawWord, contextSentence) {
+    const w = String(rawWord || '').trim();
+    if (!w) throw new Error('単語を入力してください');
+    const ctx = contextSentence ? `\nContext sentence where it appeared: "${String(contextSentence).slice(0, 260)}"` : '';
+    const prompt = `Provide TOEIC Japanese dictionary entry info for the English word or phrase: "${w}".${ctx}
+Return strictly this JSON schema:
+{
+  "lemma": "base dictionary form in lowercase (keep phrase if multi-word)",
+  "meaning": "concise Japanese meaning prioritizing TOEIC/context usage (separate multiple senses with ；)",
+  "pos": "動詞 / 名詞 / 形容詞 / 副詞・その他 のいずれか1つ",
+  "phonetic": "General American IPA surrounded by slashes, e.g. /ˈskɛdʒuːl/",
+  "example": "1 short natural TOEIC business English sentence using the lemma",
+  "exampleJa": "natural Japanese translation of example"
+}`;
+    return requestGemini({
+      systemInstruction: 'You are a concise TOEIC English-Japanese lexicographer. Return valid JSON only.',
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      expectJson: true,
+      temperature: 0.2,
+      maxOutputTokens: 600,
+      retries: 1
     });
   }
 
@@ -113,6 +139,7 @@ window.ToeicAPI = (() => {
       contents: [{ role: 'user', parts: [{ text: 'Reply with OK only.' }] }],
       expectJson: false,
       temperature: 0,
+      maxOutputTokens: 20,
       retries: 0
     });
     const ms = Math.round(performance.now() - t0);
@@ -139,6 +166,7 @@ window.ToeicAPI = (() => {
       contents,
       expectJson: false,
       temperature: 0.5,
+      maxOutputTokens: 1200,
       retries: 1
     });
   }
@@ -146,6 +174,7 @@ window.ToeicAPI = (() => {
   return {
     MODEL_PRESETS,
     generateProblem,
+    lookupWordInfo,
     testConnection,
     askFollowUp
   };

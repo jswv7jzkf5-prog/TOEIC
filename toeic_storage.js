@@ -1,6 +1,6 @@
 'use strict';
 
-/* toeic_storage.js : Part 2〜7専用 localStorage管理・復習キュー（忘却曲線）・統計・JSON入出力 */
+/* toeic_storage.js : Part 2〜7専用 localStorage管理・全問保存アーカイブ・復習キュー・統計・難易度別集計・JSON入出力 */
 
 window.ToeicStorage = (() => {
   const PREFIX = 'toeic_suite_p27_v1_';
@@ -8,8 +8,13 @@ window.ToeicStorage = (() => {
     SETTINGS: PREFIX + 'settings',
     HISTORY: PREFIX + 'history',
     REVIEW: PREFIX + 'review_queue',
-    STATS: PREFIX + 'stats'
+    STATS: PREFIX + 'stats',
+    DIFF_STATS: PREFIX + 'diff_stats',
+    SAVED_PROBLEMS: PREFIX + 'saved_problems'
   };
+
+  const MAX_SAVED_PROBLEMS = 300;
+  const SCORE_BANDS = ['500', '600', '730', '860+'];
 
   const DEFAULT_SUITE_SETTINGS = {
     apiKey: '',
@@ -18,9 +23,10 @@ window.ToeicStorage = (() => {
     ttsRate: 1.0,
     ttsAutoPlay: true,
     ttsVoiceDiversity: true,
-    targetScore: '730',       // '500' | '600' | '730' | '860+'
+    targetScore: 'real_mix',   // 'real_mix' | '500' | '600' | '730' | '860+'
     weakVocabPriority: true,
-    sessionCount: 'infinite', // '1' | '3' | '5' | 'infinite'
+    showMissUnderline: true,   // 未登録英単語に薄い下線を表示（タップ即登録しやすくする）
+    sessionCount: 'infinite',  // '1' | '3' | '5' | 'infinite'
     selectedPart: 5
   };
 
@@ -31,6 +37,13 @@ window.ToeicStorage = (() => {
     5: { attempts: 0, correct: 0 },
     6: { attempts: 0, correct: 0 },
     7: { attempts: 0, correct: 0 }
+  });
+
+  const DEFAULT_DIFF_STATS = () => ({
+    '500': { attempts: 0, correct: 0 },
+    '600': { attempts: 0, correct: 0 },
+    '730': { attempts: 0, correct: 0 },
+    '860+': { attempts: 0, correct: 0 }
   });
 
   function readJson(key, fallback) {
@@ -50,6 +63,23 @@ window.ToeicStorage = (() => {
     } catch (e) {
       return false;
     }
+  }
+
+  // 容量上限時でも安全に古い未ピン留め問題から整理して保存
+  function writeSavedArraySafe(key, arr) {
+    let list = arr.slice(0, MAX_SAVED_PROBLEMS);
+    while (list.length >= 0) {
+      if (writeJson(key, list)) return true;
+      if (list.length <= 5) return false;
+      // ピン留め以外の末尾（古いもの）を削る
+      let cutIdx = -1;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (!list[i].pinned) { cutIdx = i; break; }
+      }
+      if (cutIdx >= 0) list.splice(cutIdx, 1);
+      else list.pop();
+    }
+    return false;
   }
 
   function getSettings() {
@@ -83,13 +113,37 @@ window.ToeicStorage = (() => {
     return base;
   }
 
+  function getDiffStats() {
+    const saved = readJson(SKEYS.DIFF_STATS, DEFAULT_DIFF_STATS);
+    const base = DEFAULT_DIFF_STATS();
+    SCORE_BANDS.forEach(b => {
+      if (saved[b]) {
+        base[b] = {
+          attempts: Number(saved[b].attempts) || 0,
+          correct: Number(saved[b].correct) || 0
+        };
+      }
+    });
+    return base;
+  }
+
   function recordAttempt(part, correctCount, totalCount, meta) {
     const stats = getStats();
     const p = Number(part);
+    const tot = Number(totalCount) || 0;
+    const cor = Number(correctCount) || 0;
     if (stats[p]) {
-      stats[p].attempts += Number(totalCount) || 0;
-      stats[p].correct += Number(correctCount) || 0;
+      stats[p].attempts += tot;
+      stats[p].correct += cor;
       writeJson(SKEYS.STATS, stats);
+    }
+
+    const actualBand = (meta && meta.actualScoreBand) || (meta && meta.scoreBand);
+    if (actualBand && SCORE_BANDS.includes(actualBand)) {
+      const ds = getDiffStats();
+      ds[actualBand].attempts += tot;
+      ds[actualBand].correct += cor;
+      writeJson(SKEYS.DIFF_STATS, ds);
     }
 
     const hist = getHistory();
@@ -97,12 +151,12 @@ window.ToeicStorage = (() => {
       id: 'h_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       at: Date.now(),
       part: p,
-      scoreBand: (meta && meta.scoreBand) || getSettings().targetScore,
-      correct: Number(correctCount) || 0,
-      total: Number(totalCount) || 0,
+      scoreBand: actualBand || getSettings().targetScore,
+      correct: cor,
+      total: tot,
       title: (meta && meta.title) || `Part ${p}`
     });
-    writeJson(SKEYS.HISTORY, hist.slice(0, 200));
+    writeJson(SKEYS.HISTORY, hist.slice(0, 300));
   }
 
   function getHistory() {
@@ -116,7 +170,7 @@ window.ToeicStorage = (() => {
   }
 
   function saveReviewQueue(arr) {
-    writeJson(SKEYS.REVIEW, arr.slice(0, 120));
+    writeSavedArraySafe(SKEYS.REVIEW, arr.slice(0, 150));
   }
 
   function enqueueReview(part, problemObj, summary) {
@@ -134,7 +188,7 @@ window.ToeicStorage = (() => {
       queue.unshift({
         id: uid,
         part: Number(part),
-        scoreBand: problemObj._scoreBand || getSettings().targetScore,
+        scoreBand: problemObj._actualScoreBand || problemObj._scoreBand || getSettings().targetScore,
         summary: summary || `Part ${part} 復習問題`,
         problem: problemObj,
         stage: 0,
@@ -147,7 +201,7 @@ window.ToeicStorage = (() => {
     saveReviewQueue(queue);
   }
 
-  // 忘却曲線ベース：正解ごとに復習間隔を延長（1日 → 3日 → 7日 → 14日 → 卒業）
+  // 忘却曲線ベース：正解ごとに復習間隔を延長（1日 → 3日 → 7日 → 14日 → キュー卒業）
   function markReviewResult(reviewId, isAllCorrect) {
     const queue = getReviewQueue();
     const idx = queue.findIndex(i => i.id === reviewId);
@@ -182,16 +236,143 @@ window.ToeicStorage = (() => {
     return getReviewQueue().filter(i => (i.nextDueAt || 0) <= now).length;
   }
 
+  // ===== 全問保存アーカイブ（正解・不正解・一部正解すべて保存） =====
+  function getSavedProblems() {
+    const arr = readJson(SKEYS.SAVED_PROBLEMS, []);
+    const list = Array.isArray(arr) ? arr.slice() : [];
+    const seen = new Set(list.map(x => x.id));
+
+    // 旧バージョンでreviewQueueのみに存在していた問題も自動統合
+    const legacyQueue = getReviewQueue();
+    let migrated = false;
+    legacyQueue.forEach(q => {
+      if (!q || !q.id || !q.problem || seen.has(q.id)) return;
+      seen.add(q.id);
+      list.push({
+        id: q.id,
+        part: Number(q.part) || 5,
+        scoreBand: q.scoreBand || (q.problem && (q.problem._actualScoreBand || q.problem._scoreBand)) || '730',
+        requestedMode: (q.problem && q.problem._requestedMode) || q.scoreBand || '730',
+        correct: 0,
+        total: 1,
+        allCorrect: false,
+        status: 'wrong',
+        userPicks: {},
+        summary: q.summary || `Part ${q.part} 問題`,
+        summaryJa: (q.problem && (q.problem.translationJa || q.problem.scenarioJa || q.problem.questionJa || '')).slice(0, 80),
+        problem: q.problem,
+        pinned: false,
+        solveCount: q.missCount || 1,
+        missCount: q.missCount || 1,
+        at: q.createdAt || Date.now(),
+        lastSolvedAt: q.updatedAt || q.createdAt || Date.now()
+      });
+      migrated = true;
+    });
+
+    if (migrated) {
+      list.sort((a, b) => (b.lastSolvedAt || b.at || 0) - (a.lastSolvedAt || a.at || 0));
+      writeSavedArraySafe(SKEYS.SAVED_PROBLEMS, list);
+    }
+    return list;
+  }
+
+  function saveSolvedProblem({ part, problemObj, correct, total, userPicks, summary, summaryJa }) {
+    if (!problemObj) return null;
+    const list = getSavedProblems();
+    const uid = problemObj._uid || ('p' + part + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+    problemObj._uid = uid;
+    const now = Date.now();
+    const cor = Number(correct) || 0;
+    const tot = Math.max(1, Number(total) || 1);
+    const allCorrect = cor === tot;
+    const status = allCorrect ? 'correct' : (cor === 0 ? 'wrong' : 'partial');
+    const actualBand = problemObj._actualScoreBand || problemObj._scoreBand || '730';
+    const reqMode = problemObj._requestedMode || actualBand;
+
+    const cleanSummaryJa = String(summaryJa || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    const existingIdx = list.findIndex(item => item.id === uid);
+
+    let savedRecord;
+    if (existingIdx >= 0) {
+      const prev = list[existingIdx];
+      savedRecord = Object.assign({}, prev, {
+        part: Number(part),
+        scoreBand: actualBand,
+        requestedMode: reqMode,
+        correct: cor,
+        total: tot,
+        allCorrect,
+        status,
+        userPicks: Object.assign({}, userPicks || {}),
+        summary: summary || prev.summary || `Part ${part} 問題`,
+        summaryJa: cleanSummaryJa || prev.summaryJa || '',
+        problem: problemObj,
+        solveCount: (prev.solveCount || 1) + 1,
+        missCount: (prev.missCount || 0) + (allCorrect ? 0 : 1),
+        lastSolvedAt: now
+      });
+      list.splice(existingIdx, 1);
+      list.unshift(savedRecord);
+    } else {
+      savedRecord = {
+        id: uid,
+        part: Number(part),
+        scoreBand: actualBand,
+        requestedMode: reqMode,
+        correct: cor,
+        total: tot,
+        allCorrect,
+        status,
+        userPicks: Object.assign({}, userPicks || {}),
+        summary: summary || `Part ${part} 問題`,
+        summaryJa: cleanSummaryJa,
+        problem: problemObj,
+        pinned: false,
+        solveCount: 1,
+        missCount: allCorrect ? 0 : 1,
+        at: now,
+        lastSolvedAt: now
+      };
+      list.unshift(savedRecord);
+    }
+
+    writeSavedArraySafe(SKEYS.SAVED_PROBLEMS, list);
+    return savedRecord;
+  }
+
+  function getSavedProblemById(id) {
+    return getSavedProblems().find(x => x.id === id) || null;
+  }
+
+  function togglePinSavedProblem(id) {
+    const list = getSavedProblems();
+    const item = list.find(x => x.id === id);
+    if (!item) return false;
+    item.pinned = !item.pinned;
+    writeSavedArraySafe(SKEYS.SAVED_PROBLEMS, list);
+    return item.pinned;
+  }
+
+  function removeSavedProblem(id) {
+    const list = getSavedProblems().filter(x => x.id !== id);
+    writeSavedArraySafe(SKEYS.SAVED_PROBLEMS, list);
+    removeReviewItem(id);
+  }
+
   function exportBackupJson() {
     const settingsCopy = getSettings();
-    delete settingsCopy.apiKey; // 安全のためAPIキーは書き出し対象外
+    delete settingsCopy.apiKey;
     return JSON.stringify({
       schema: 'toeic_suite_p27_v1',
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings: settingsCopy,
       stats: getStats(),
+      diffStats: getDiffStats(),
       history: getHistory(),
-      reviewQueue: getReviewQueue()
+      reviewQueue: getReviewQueue(),
+      savedProblems: getSavedProblems()
     }, null, 2);
   }
 
@@ -205,24 +386,32 @@ window.ToeicStorage = (() => {
       saveSettings(Object.assign({}, data.settings, { apiKey: curKey }));
     }
     if (data.stats) writeJson(SKEYS.STATS, data.stats);
+    if (data.diffStats) writeJson(SKEYS.DIFF_STATS, data.diffStats);
     if (Array.isArray(data.history)) writeJson(SKEYS.HISTORY, data.history);
     if (Array.isArray(data.reviewQueue)) writeJson(SKEYS.REVIEW, data.reviewQueue);
-    return true;
+    if (Array.isArray(data.savedProblems)) writeSavedArraySafe(SKEYS.SAVED_PROBLEMS, data.savedProblems);
+    return {
+      savedCount: Array.isArray(data.savedProblems) ? data.savedProblems.length : (Array.isArray(data.reviewQueue) ? data.reviewQueue.length : 0)
+    };
   }
 
   function resetAllData() {
     localStorage.removeItem(SKEYS.HISTORY);
     localStorage.removeItem(SKEYS.REVIEW);
     localStorage.removeItem(SKEYS.STATS);
+    localStorage.removeItem(SKEYS.DIFF_STATS);
+    localStorage.removeItem(SKEYS.SAVED_PROBLEMS);
   }
 
   return {
     SKEYS,
+    SCORE_BANDS,
     DEFAULT_SUITE_SETTINGS,
     getSettings,
     saveSettings,
     getActiveModel,
     getStats,
+    getDiffStats,
     recordAttempt,
     getHistory,
     getReviewQueue,
@@ -230,6 +419,11 @@ window.ToeicStorage = (() => {
     markReviewResult,
     removeReviewItem,
     getDueReviewCount,
+    getSavedProblems,
+    saveSolvedProblem,
+    getSavedProblemById,
+    togglePinSavedProblem,
+    removeSavedProblem,
     exportBackupJson,
     importBackupJson,
     resetAllData

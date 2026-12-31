@@ -1,16 +1,127 @@
 'use strict';
 
-/* toeic_explain_ui.js : 共通の解説カード（正解根拠・誤答解説・SVOC/チャンク・全文和訳・AI追加質問チャット） */
+/* toeic_explain_ui.js : 判定バナー → ①選択肢の意味・正誤(同じ行) → ②全文翻訳 → ③わかりやすい解説 → ④AI追加質問 */
 
 window.ToeicExplainUI = (() => {
   function esc(s) {
     return typeof escapeHtml === 'function' ? escapeHtml(s || '') : String(s || '');
   }
 
-  function render({ container, translationJa, rationaleJa, distractors, svocNote, keyVocabNote, contextText }) {
+  function formatSvocHtml(raw) {
+    const linked = ToeicVocabLinker.linkifyText(raw || '');
+    return linked
+      .replace(/\[S\]/gi, '<span class="svoc-tag s">S</span>')
+      .replace(/\[V\]/gi, '<span class="svoc-tag v">V</span>')
+      .replace(/\[O\]/gi, '<span class="svoc-tag o">O</span>')
+      .replace(/\[C\]/gi, '<span class="svoc-tag c">C</span>')
+      .replace(/\[M\]/gi, '<span class="svoc-tag m">M</span>');
+  }
+
+  function renderChoiceSummaryHtml(choiceGroups) {
+    if (!Array.isArray(choiceGroups) || !choiceGroups.length) return '';
+    return choiceGroups.map(g => {
+      const headBadge = (typeof g.isCorrect === 'boolean')
+        ? `<span class="toeic-pill ${g.isCorrect ? 'ok' : 'ng'}">${g.isCorrect ? '○ 正解' : '× 不正解'}</span>`
+        : '';
+      const headHtml = g.header
+        ? `<div class="toeic-sum-group-head">
+            <span style="min-width:0;flex:1;">${esc(g.header)}${g.qJa ? `<span style="display:block;font-size:11px;font-weight:600;color:var(--text-sub);margin-top:2px;">${esc(g.qJa)}</span>` : ''}</span>
+            ${headBadge}
+          </div>`
+        : '';
+
+      const rowsHtml = (g.choices || []).map(c => {
+        const cls = ['toeic-sum-row'];
+        let markText = '';
+        let markCls = 'is-neutral';
+        if (c.isCorrect) {
+          cls.push('is-correct');
+          markText = c.isUserPick ? '○ あなた' : '○ 正解';
+          markCls = 'is-correct';
+        } else if (c.isUserPick) {
+          cls.push('is-wrong-pick');
+          markText = '× あなた';
+          markCls = 'is-wrong-pick';
+        }
+        const enHtml = ToeicVocabLinker.linkifyText(c.textEn || '');
+        const jaHtml = c.textJa ? `<span class="toeic-sum-sep">—</span><span class="toeic-sum-ja">${esc(c.textJa)}</span>` : '';
+        return `
+          <div class="${cls.join(' ')}">
+            <span class="toeic-sum-letter">(${esc(c.letter)})</span>
+            <div class="toeic-sum-main">
+              <span class="toeic-sum-en">${enHtml}</span>${jaHtml}
+            </div>
+            ${markText ? `<span class="toeic-sum-mark ${markCls}">${markText}</span>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      return `<div class="toeic-sum-group">${headHtml}<div class="toeic-sum-list">${rowsHtml}</div></div>`;
+    }).join('');
+  }
+
+  function renderTranslationHtml(translationLines, translationJa, englishFullText, showBilingual) {
+    if (Array.isArray(translationLines) && translationLines.length) {
+      return translationLines.map(line => `
+        <div class="toeic-trans-pair">
+          ${showBilingual && line.textEn ? `<div class="toeic-trans-en-sub">${line.speaker ? `<span class="toeic-trans-spk">${esc(line.speaker)}:</span>` : ''}${ToeicVocabLinker.linkifyText(line.textEn)}</div>` : ''}
+          <div>${line.speaker ? `<span class="toeic-trans-spk">${esc(line.speaker)}:</span>` : ''}${esc(line.textJa || '')}</div>
+        </div>
+      `).join('');
+    }
+    if (showBilingual && englishFullText) {
+      return `
+        <div class="toeic-trans-pair">
+          <div class="toeic-trans-en-sub">${ToeicVocabLinker.linkifyText(englishFullText)}</div>
+        </div>
+        <div class="toeic-trans-pair">${esc(translationJa || '')}</div>
+      `;
+    }
+    return esc(translationJa || '');
+  }
+
+  function getDiffLabel(band) {
+    const map = { '500': '500点帯（基礎）', '600': '600点帯（標準）', '730': '730点帯（応用）', '860+': '860+点帯（難問）' };
+    return map[band] || (band ? `${band}点帯` : '');
+  }
+
+  function render(opts) {
+    const {
+      container,
+      allCorrect,
+      correctCount,
+      totalCount,
+      actualScoreBand,
+      isMixMode,
+      choiceGroups,
+      translationTitle,
+      translationLines,
+      translationJa,
+      englishFullText,
+      rationaleJa,
+      distractors,
+      svocNote,
+      keyVocabNote,
+      contextText,
+      isPinned,
+      onTogglePin
+    } = opts;
     if (!container) return;
+
+    ToeicVocabLinker.applyMissUnderlineBodyClass();
+
     const chatHistory = [];
-    const uid = 'chat_' + Math.random().toString(36).slice(2, 8);
+    const uid = 'exp_' + Math.random().toString(36).slice(2, 8);
+    let showBilingual = false;
+    let pinnedNow = !!isPinned;
+
+    const statusCls = allCorrect ? 'is-correct' : (correctCount > 0 ? 'is-partial' : 'is-wrong');
+    const statusText = (typeof totalCount === 'number')
+      ? (allCorrect ? `○ 正解！（${correctCount}/${totalCount}）` : (correctCount > 0 ? `△ 一部正解（${correctCount}/${totalCount}）` : `× 不正解（${correctCount}/${totalCount}）`))
+      : '解説・見直し';
+    const diffBadge = actualScoreBand
+      ? `<span class="toeic-pill ${isMixMode ? 'mix' : 'accent'}">${isMixMode ? '実戦ミックス → ' : '難易度：'}${esc(getDiffLabel(actualScoreBand))}</span>`
+      : '';
 
     const distHtml = (Array.isArray(distractors) && distractors.length)
       ? distractors.map(d => `
@@ -20,53 +131,84 @@ window.ToeicExplainUI = (() => {
         `).join('')
       : '';
 
+    const missOn = ToeicStorage.getSettings().showMissUnderline !== false;
+    const hasBilingual = (Array.isArray(translationLines) && translationLines.some(l => l.textEn)) || !!englishFullText;
+
     container.innerHTML = `
-      <div class="toeic-explain-box">
-        <div style="font-size:11px;color:var(--text-sub);margin-bottom:8px;">
-          💡 点線の英単語をタップすると単語帳データ（意味・語源・成績）をその場で確認できます
+      <div class="toeic-judge-banner ${statusCls}" id="${uid}-judge">
+        <div class="toeic-judge-top">
+          <span class="toeic-judge-title">${statusText}</span>
+          ${diffBadge}
         </div>
+        <div class="toeic-judge-actions">
+          ${typeof onTogglePin === 'function' ? `<button type="button" class="toeic-audio-btn ${pinnedNow ? 'pinned' : ''}" id="${uid}-pin">${pinnedNow ? '★ 復習ピン済' : '☆ 復習にピン留め'}</button>` : ''}
+          <span class="toeic-pill" style="background:var(--surface);color:var(--text-sub);">💾 全問アーカイブ保存済</span>
+        </div>
+      </div>
 
-        ${rationaleJa ? `
+      <div class="toeic-explain-toolbar">
+        <span>青点線＝登録済（詳細） / 破線＝未登録（即登録）</span>
+        <div class="toeic-toolbar-btns">
+          <button type="button" class="toeic-mini-play" id="${uid}-toggle-miss">${missOn ? '未登録の下線：ON' : '未登録の下線：OFF'}</button>
+          <button type="button" class="toeic-mini-play" id="${uid}-quick-add">＋ 単語を即登録</button>
+        </div>
+      </div>
+
+      <div class="toeic-explain-box">
+        ${Array.isArray(choiceGroups) && choiceGroups.length ? `
           <div class="toeic-explain-sec">
-            <div class="toeic-explain-h">正解の決め手・ポイント</div>
-            <div style="font-size:13.5px;line-height:1.65;white-space:pre-wrap;">${ToeicVocabLinker.linkifyText(rationaleJa)}</div>
+            <div class="toeic-explain-h">
+              <span class="toeic-explain-h-left"><span class="toeic-sec-num">1</span>選択肢の意味・正誤まとめ</span>
+            </div>
+            ${renderChoiceSummaryHtml(choiceGroups)}
           </div>
         ` : ''}
 
-        ${distHtml ? `
+        ${(translationJa || (Array.isArray(translationLines) && translationLines.length)) ? `
           <div class="toeic-explain-sec">
-            <div class="toeic-explain-h">不正解の選択肢がダメな理由（ひっかけ解説）</div>
-            ${distHtml}
-          </div>
-        ` : ''}
-
-        ${svocNote ? `
-          <div class="toeic-explain-sec">
-            <div class="toeic-explain-h">SVOC・チャンク構造</div>
-            <div class="toeic-svoc-box">${ToeicVocabLinker.linkifyText(svocNote)}</div>
-          </div>
-        ` : ''}
-
-        ${translationJa ? `
-          <div class="toeic-explain-sec">
-            <div class="toeic-explain-h">全文の自然な和訳</div>
-            <div style="font-size:13.5px;line-height:1.7;white-space:pre-wrap;">${esc(translationJa)}</div>
-          </div>
-        ` : ''}
-
-        ${keyVocabNote ? `
-          <div class="toeic-explain-sec">
-            <div class="toeic-explain-h">押さえておきたい表現</div>
-            <div style="font-size:13px;line-height:1.6;white-space:pre-wrap;">${ToeicVocabLinker.linkifyText(keyVocabNote)}</div>
+            <div class="toeic-explain-h">
+              <span class="toeic-explain-h-left"><span class="toeic-sec-num">2</span>${esc(translationTitle || '全文翻訳')}</span>
+              ${hasBilingual ? `<button type="button" class="toeic-mini-play" id="${uid}-bilingual">英文も並べる</button>` : ''}
+            </div>
+            <div class="toeic-trans-box" id="${uid}-trans-box">${renderTranslationHtml(translationLines, translationJa, englishFullText, false)}</div>
           </div>
         ` : ''}
 
         <div class="toeic-explain-sec">
-          <div class="toeic-explain-h">AIに追加質問する</div>
+          <div class="toeic-explain-h">
+            <span class="toeic-explain-h-left"><span class="toeic-sec-num">3</span>わかりやすい解説</span>
+          </div>
+
+          ${rationaleJa ? `
+            <div class="toeic-sub-h">正解の決め手・ポイント</div>
+            <div class="toeic-rationale-box">${ToeicVocabLinker.linkifyText(rationaleJa)}</div>
+          ` : ''}
+
+          ${distHtml ? `
+            <div class="toeic-sub-h">ほかの選択肢がダメな理由（ひっかけ解説）</div>
+            ${distHtml}
+          ` : ''}
+
+          ${svocNote ? `
+            <div class="toeic-sub-h">SVOC・チャンク構造</div>
+            <div class="toeic-svoc-box">${formatSvocHtml(svocNote)}</div>
+          ` : ''}
+
+          ${keyVocabNote ? `
+            <div class="toeic-sub-h">押さえておきたい表現・言い換え</div>
+            <div class="toeic-distractor-item" style="white-space:pre-wrap;">${ToeicVocabLinker.linkifyText(keyVocabNote)}</div>
+          ` : ''}
+        </div>
+
+        <div class="toeic-explain-sec">
+          <div class="toeic-explain-h">
+            <span class="toeic-explain-h-left"><span class="toeic-sec-num">4</span>AIに追加質問する</span>
+          </div>
           <div class="chip-row" style="margin-bottom:8px;">
             <button type="button" class="chip ${uid}-quick" data-q="この問題の解き方を初心者向けにもっとやさしく教えて">もっとやさしく</button>
             <button type="button" class="chip ${uid}-quick" data-q="この問題に出てくるTOEIC頻出表現を3つ整理して">頻出表現まとめ</button>
             <button type="button" class="chip ${uid}-quick" data-q="本番で似たひっかけ問題を見抜くコツを教えて">ひっかけ対策</button>
+            <button type="button" class="chip ${uid}-quick" data-q="この英文の文法や品詞のかかり方をもう少しかみ砕いて教えて">文法を詳しく</button>
           </div>
           <div class="toeic-chat-log" id="${uid}-log"></div>
           <form class="toeic-chat-form" id="${uid}-form">
@@ -77,6 +219,47 @@ window.ToeicExplainUI = (() => {
       </div>
     `;
 
+    // ピン留めボタン
+    const pinBtn = container.querySelector(`#${uid}-pin`);
+    if (pinBtn && typeof onTogglePin === 'function') {
+      pinBtn.addEventListener('click', () => {
+        pinnedNow = !!onTogglePin();
+        pinBtn.classList.toggle('pinned', pinnedNow);
+        pinBtn.textContent = pinnedNow ? '★ 復習ピン済' : '☆ 復習にピン留め';
+      });
+    }
+
+    // 未登録語の下線ON/OFF
+    const missBtn = container.querySelector(`#${uid}-toggle-miss`);
+    if (missBtn) {
+      missBtn.addEventListener('click', () => {
+        const cur = ToeicStorage.getSettings().showMissUnderline !== false;
+        ToeicStorage.saveSettings({ showMissUnderline: !cur });
+        ToeicVocabLinker.applyMissUnderlineBodyClass();
+        missBtn.textContent = !cur ? '未登録の下線：ON' : '未登録の下線：OFF';
+      });
+    }
+
+    // 手動で単語・熟語を即登録
+    const quickAddBtn = container.querySelector(`#${uid}-quick-add`);
+    if (quickAddBtn) {
+      quickAddBtn.addEventListener('click', () => {
+        ToeicVocabModal.openQuickAdd('', contextText || '');
+      });
+    }
+
+    // 英文⇔和訳 並列トグル
+    const biBtn = container.querySelector(`#${uid}-bilingual`);
+    const transBox = container.querySelector(`#${uid}-trans-box`);
+    if (biBtn && transBox) {
+      biBtn.addEventListener('click', () => {
+        showBilingual = !showBilingual;
+        biBtn.textContent = showBilingual ? '和訳だけに戻す' : '英文も並べる';
+        transBox.innerHTML = renderTranslationHtml(translationLines, translationJa, englishFullText, showBilingual);
+      });
+    }
+
+    // AI追加質問ミニチャット
     const logEl = container.querySelector(`#${uid}-log`);
     const formEl = container.querySelector(`#${uid}-form`);
     const inputEl = container.querySelector(`#${uid}-input`);

@@ -147,6 +147,7 @@ window.ToeicTTS = (() => {
   return {
     RATES,
     isSupported,
+    getCurrentRate: () => Number(ToeicStorage.getSettings().ttsRate) || 1.0,
     playSequence,
     speakSentence,
     pauseOrResume,

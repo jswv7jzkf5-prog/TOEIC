@@ -1,6 +1,6 @@
 'use strict';
 
-/* toeic_hub_main.js : Part選択ホーム・復習/弱点分析・統合設定画面・4タブルーティング＆演習進行統括 */
+/* toeic_hub_main.js : Part選択ホーム・実戦ミックス難易度・全問保存＆見直しタブ・統合設定・4タブルーティング統括 (v2) */
 
 window.ToeicHubUI = (() => {
   const PARTS_META = [
@@ -12,17 +12,39 @@ window.ToeicHubUI = (() => {
     { part: 7, name: '長文読解', desc: 'メール・記事・チャットの読解演習' }
   ];
 
+  const DIFF_OPTIONS = [
+    { id: 'real_mix', label: '実戦ミックス', desc: '基礎20%・標準30%・応用30%・難問20% を本番風にランダム出題（難易度は解答後に表示）' },
+    { id: '500', label: '500点', desc: '目標500点レベル（基礎）に固定して出題' },
+    { id: '600', label: '600点', desc: '目標600点レベル（標準）に固定して出題' },
+    { id: '730', label: '730点', desc: '目標730点レベル（応用）に固定して出題' },
+    { id: '860+', label: '860+点', desc: '目標860+点レベル（難問）に固定して出題' }
+  ];
+
+  const reviewFilterState = {
+    status: 'all', // 'all' | 'wrong' | 'partial' | 'correct' | 'due' | 'pinned'
+    part: 'all',
+    search: '',
+    limit: 40
+  };
+
+  function formatDateShort(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
   function renderHub(container) {
     if (!container) return;
     const s = ToeicStorage.getSettings();
     const st = ToeicStorage.getStats();
     const weakCount = ToeicVocabLinker.getWeakVocabPoolCount();
     const hasKey = !!String(s.apiKey || '').trim();
+    const curDiff = DIFF_OPTIONS.find(d => d.id === s.targetScore) || DIFF_OPTIONS[0];
 
     container.innerHTML = `
       ${!hasKey ? `
         <div class="notice-banner" style="margin-bottom:12px;">
-          まだGemini APIキーが未設定だよ。「設定」タブでキーを入れると無限AI演習がすぐ使えるようになるよ！
+          まだGemini APIキーが未設定だよ。「設定」タブでキーを入れると無限AI演習がすぐ使えるよ！
           <div style="margin-top:8px;">
             <button type="button" class="btn-primary" id="hub-go-settings" style="padding:8px 12px;font-size:13px;">設定タブを開く</button>
           </div>
@@ -56,12 +78,13 @@ window.ToeicHubUI = (() => {
         <div class="section-label">出題オプション</div>
 
         <div class="setting-row col">
-          <div class="setting-label">目標スコア帯（難易度）</div>
+          <div class="setting-label">難易度・レベル</div>
           <div class="chip-row" id="hub-score-row">
-            ${['500', '600', '730', '860+'].map(sc => `
-              <button type="button" class="chip ${s.targetScore === sc ? 'active' : ''}" data-score="${sc}">${sc}点レベル</button>
+            ${DIFF_OPTIONS.map(d => `
+              <button type="button" class="chip ${s.targetScore === d.id ? 'active' : ''}" data-score="${d.id}">${d.label}</button>
             `).join('')}
           </div>
+          <div class="setting-desc">${escapeHtml(curDiff.desc)}</div>
         </div>
 
         <div class="setting-row col">
@@ -83,10 +106,21 @@ window.ToeicHubUI = (() => {
             <span class="slider"></span>
           </label>
         </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">未登録の英単語に薄い下線を表示</div>
+            <div class="setting-desc">タップしてその場で単語帳に即登録しやすくする</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="hub-miss-toggle" ${s.showMissUnderline !== false ? 'checked' : ''}>
+            <span class="slider"></span>
+          </label>
+        </div>
       </section>
 
       <button type="button" class="btn-primary" id="hub-start-btn" style="padding:13px 16px;font-size:15px;">
-        Part ${s.selectedPart} のAI演習をスタート
+        Part ${s.selectedPart}（${escapeHtml(curDiff.label)}）をスタート
       </button>
     `;
 
@@ -120,18 +154,43 @@ window.ToeicHubUI = (() => {
       ToeicPrefetch.clear();
     });
 
+    container.querySelector('#hub-miss-toggle').addEventListener('change', (e) => {
+      ToeicStorage.saveSettings({ showMissUnderline: e.target.checked });
+      ToeicVocabLinker.applyMissUnderlineBodyClass();
+    });
+
     container.querySelector('#hub-start-btn').addEventListener('click', () => {
       const cur = ToeicStorage.getSettings();
       ToeicMain.startPracticeSession(Number(cur.selectedPart));
     });
   }
 
+  function getFilteredSavedProblems(allSaved, dueIdSet) {
+    const q = reviewFilterState.search.trim().toLowerCase();
+    return allSaved.filter(item => {
+      if (reviewFilterState.part !== 'all' && Number(item.part) !== Number(reviewFilterState.part)) return false;
+      if (reviewFilterState.status === 'wrong' && item.status !== 'wrong') return false;
+      if (reviewFilterState.status === 'partial' && item.status !== 'partial') return false;
+      if (reviewFilterState.status === 'correct' && item.status !== 'correct') return false;
+      if (reviewFilterState.status === 'due' && !dueIdSet.has(item.id)) return false;
+      if (reviewFilterState.status === 'pinned' && !item.pinned) return false;
+      if (q) {
+        const hay = `${item.summary || ''} ${item.summaryJa || ''} part ${item.part} ${item.scoreBand || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
   function renderReview(container) {
     if (!container) return;
     const st = ToeicStorage.getStats();
+    const diffSt = ToeicStorage.getDiffStats();
     const queue = ToeicStorage.getReviewQueue();
+    const allSaved = ToeicStorage.getSavedProblems();
     const now = Date.now();
     const dueItems = queue.filter(i => (i.nextDueAt || 0) <= now);
+    const dueIdSet = new Set(dueItems.map(i => i.id));
 
     let totalAtt = 0, totalCor = 0;
     let weakestPart = null, weakestRate = 101;
@@ -145,26 +204,49 @@ window.ToeicHubUI = (() => {
     });
     const overallAcc = totalAtt > 0 ? Math.round((totalCor / totalAtt) * 100) : 0;
 
+    const counts = {
+      all: allSaved.length,
+      wrong: allSaved.filter(x => x.status === 'wrong').length,
+      partial: allSaved.filter(x => x.status === 'partial').length,
+      correct: allSaved.filter(x => x.status === 'correct').length,
+      due: allSaved.filter(x => dueIdSet.has(x.id)).length,
+      pinned: allSaved.filter(x => x.pinned).length
+    };
+    const filtered = getFilteredSavedProblems(allSaved, dueIdSet);
+    const visible = filtered.slice(0, reviewFilterState.limit);
+
+    const diffLabels = [
+      ['500', '500点（基礎）'],
+      ['600', '600点（標準）'],
+      ['730', '730点（応用）'],
+      ['860+', '860+点（難問）']
+    ];
+
     container.innerHTML = `
       <section class="card">
         <div class="section-label">Part 2〜7 演習サマリー</div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin-bottom:10px;">
-          <div style="background:var(--surface-2);padding:10px;border-radius:var(--radius-sm);">
-            <div style="font-size:11px;color:var(--text-sub);font-weight:700;">総解答数</div>
-            <div style="font-size:20px;font-weight:900;">${totalAtt}</div>
+        <div class="toeic-summary-grid-4">
+          <div class="toeic-kpi-box">
+            <div class="toeic-kpi-lbl">総解答数</div>
+            <div class="toeic-kpi-val">${totalAtt}</div>
           </div>
-          <div style="background:var(--surface-2);padding:10px;border-radius:var(--radius-sm);">
-            <div style="font-size:11px;color:var(--text-sub);font-weight:700;">総合正答率</div>
-            <div style="font-size:20px;font-weight:900;">${totalAtt ? overallAcc + '%' : '--'}</div>
+          <div class="toeic-kpi-box">
+            <div class="toeic-kpi-lbl">総合正答率</div>
+            <div class="toeic-kpi-val">${totalAtt ? overallAcc + '%' : '--'}</div>
           </div>
-          <div style="background:var(--surface-2);padding:10px;border-radius:var(--radius-sm);">
-            <div style="font-size:11px;color:var(--text-sub);font-weight:700;">復習待ち</div>
-            <div style="font-size:20px;font-weight:900;color:${dueItems.length ? 'var(--wrong)' : 'var(--text)'};">${dueItems.length}件</div>
+          <div class="toeic-kpi-box">
+            <div class="toeic-kpi-lbl">保存問題</div>
+            <div class="toeic-kpi-val">${allSaved.length}</div>
+          </div>
+          <div class="toeic-kpi-box">
+            <div class="toeic-kpi-lbl">復習時期</div>
+            <div class="toeic-kpi-val" style="color:${dueItems.length ? 'var(--wrong)' : 'var(--text)'};">${dueItems.length}</div>
           </div>
         </div>
         ${weakestPart ? `
-          <div style="font-size:12.5px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--warn-bg);color:var(--warn);font-weight:800;">
-            🎯 現在の弱点：Part ${weakestPart}（正答率 ${weakestRate}%）— 重点演習がおすすめ！
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--warn-bg);color:var(--warn);font-weight:800;flex-wrap:wrap;">
+            <span>🎯 現在の弱点：Part ${weakestPart}（正答率 ${weakestRate}%）</span>
+            <button type="button" class="toeic-mini-play" id="rev-go-weak" data-part="${weakestPart}">Part ${weakestPart} を解く →</button>
           </div>
         ` : ''}
       </section>
@@ -190,46 +272,167 @@ window.ToeicHubUI = (() => {
       </section>
 
       <section class="card">
-        <div class="section-label">
-          <span>間違えた問題の復習キュー（忘却曲線）</span>
-          <span>全${queue.length}件</span>
-        </div>
-        ${queue.length === 0 ? `
-          <div style="font-size:13px;color:var(--text-sub);padding:10px 0;">
-            復習キューは空だよ！間違えた問題は自動でここに溜まって、オフラインでも即解き直せるよ。
-          </div>
-        ` : queue.map(item => {
-          const isDue = (item.nextDueAt || 0) <= now;
+        <div class="section-label">難易度別 正答率（実戦ミックスの分析にも）</div>
+        ${diffLabels.map(([band, lbl]) => {
+          const ds = diffSt[band] || { attempts: 0, correct: 0 };
+          const pct = ds.attempts > 0 ? Math.round((ds.correct / ds.attempts) * 100) : 0;
+          const barCls = ds.attempts === 0 ? '' : (pct < 60 ? 'weak' : (pct >= 80 ? 'good' : ''));
           return `
-            <div class="toeic-review-item">
-              <div style="min-width:0;flex:1;">
-                <div style="display:flex;gap:6px;align-items:center;margin-bottom:3px;">
-                  <span class="toeic-pill accent">Part ${item.part}</span>
-                  ${isDue ? '<span class="toeic-pill" style="background:var(--wrong-bg);color:var(--wrong);">復習時期</span>' : '<span class="toeic-pill">待機中</span>'}
-                  <span style="font-size:11px;color:var(--text-muted);">ミス${item.missCount || 1}回</span>
-                </div>
-                <div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.summary)}</div>
+            <div class="toeic-stat-bar-row">
+              <div class="toeic-stat-bar-head">
+                <span>${lbl}</span>
+                <span>${ds.attempts > 0 ? `${pct}% (${ds.correct}/${ds.attempts})` : '未実施'}</span>
               </div>
-              <div style="display:flex;gap:5px;flex-shrink:0;">
-                <button type="button" class="toeic-audio-btn primary rev-solve-btn" data-id="${item.id}" style="padding:7px 10px;font-size:12px;">復習</button>
-                <button type="button" class="toeic-audio-btn rev-del-btn" data-id="${item.id}" style="padding:7px 8px;font-size:12px;">×</button>
+              <div class="toeic-stat-track">
+                <div class="toeic-stat-fill ${barCls}" style="width:${pct}%;"></div>
               </div>
             </div>
           `;
         }).join('')}
       </section>
+
+      <section class="card">
+        <div class="section-label">
+          <span>保存した問題すべて（正解・不正解）</span>
+          <span>表示 ${filtered.length}件 / 全${allSaved.length}件</span>
+        </div>
+
+        <div class="toeic-filter-controls">
+          <div class="toeic-filter-row-2">
+            <input type="search" id="rev-search" value="${escapeHtml(reviewFilterState.search)}" placeholder="英文・和訳・形式で検索..." style="padding:8px 10px;font-size:15px;">
+            <select id="rev-part-filter" style="padding:8px 10px;font-size:14px;">
+              <option value="all" ${reviewFilterState.part === 'all' ? 'selected' : ''}>Part：すべて</option>
+              ${[2, 3, 4, 5, 6, 7].map(p => `<option value="${p}" ${String(reviewFilterState.part) === String(p) ? 'selected' : ''}>Part ${p}</option>`).join('')}
+            </select>
+          </div>
+          <div class="chip-row" id="rev-status-chips">
+            ${[
+              ['all', `すべて ${counts.all}`],
+              ['wrong', `× 間違い ${counts.wrong}`],
+              ['partial', `△ 一部 ${counts.partial}`],
+              ['correct', `○ 正解 ${counts.correct}`],
+              ['due', `⏰ 復習時期 ${counts.due}`],
+              ['pinned', `★ ピン ${counts.pinned}`]
+            ].map(([val, lbl]) => `
+              <button type="button" class="chip ${reviewFilterState.status === val ? 'active' : ''}" data-st="${val}">${lbl}</button>
+            `).join('')}
+          </div>
+          ${filtered.length > 0 ? `
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <button type="button" class="toeic-audio-btn primary" id="rev-batch-explain" style="text-align:center;">絞り込み${filtered.length}件の解説を見る</button>
+              <button type="button" class="toeic-audio-btn" id="rev-batch-retry" style="text-align:center;">絞り込み${filtered.length}件を解き直す</button>
+            </div>
+          ` : ''}
+        </div>
+
+        ${filtered.length === 0 ? `
+          <div style="font-size:13px;color:var(--text-sub);padding:12px 0;text-align:center;">
+            ${allSaved.length === 0 ? 'まだ保存された問題がないよ。Part 2〜7を解くと正解も間違いも自動でここに全問保存されるよ！' : '条件に合う問題がありません。'}
+          </div>
+        ` : visible.map(item => {
+          const stCls = `status-${item.status || 'wrong'}`;
+          const stLabel = item.status === 'correct' ? `○ ${item.correct}/${item.total}` : (item.status === 'partial' ? `△ ${item.correct}/${item.total}` : `× ${item.correct}/${item.total}`);
+          const stPillCls = item.status === 'correct' ? 'ok' : (item.status === 'partial' ? 'mix' : 'ng');
+          const isDue = dueIdSet.has(item.id);
+          return `
+            <div class="toeic-saved-card ${stCls}">
+              <div class="toeic-saved-meta">
+                <span class="toeic-pill accent">Part ${item.part}</span>
+                <span class="toeic-pill ${stPillCls}">${stLabel}</span>
+                <span class="toeic-pill">${escapeHtml(item.scoreBand || '')}帯${item.requestedMode === 'real_mix' ? '(実戦)' : ''}</span>
+                ${isDue ? '<span class="toeic-pill ng">復習時期</span>' : ''}
+                ${item.pinned ? '<span class="toeic-pill mix">★</span>' : ''}
+                <span class="toeic-saved-date">${formatDateShort(item.lastSolvedAt || item.at)}</span>
+              </div>
+              <div class="toeic-saved-en">${escapeHtml(item.summary || '')}</div>
+              ${item.summaryJa ? `<div class="toeic-saved-ja">${escapeHtml(item.summaryJa)}</div>` : ''}
+              <div class="toeic-saved-actions">
+                <button type="button" class="toeic-audio-btn primary rev-open-explain" data-id="${item.id}" style="padding:6px 10px;font-size:12px;">解説を見る</button>
+                <button type="button" class="toeic-audio-btn rev-open-solve" data-id="${item.id}" style="padding:6px 10px;font-size:12px;">解き直す</button>
+                <button type="button" class="toeic-audio-btn ${item.pinned ? 'pinned' : ''} rev-pin-btn" data-id="${item.id}" style="padding:6px 9px;font-size:12px;">${item.pinned ? '★' : '☆'}</button>
+                <button type="button" class="toeic-audio-btn rev-del-btn" data-id="${item.id}" style="padding:6px 9px;font-size:12px;">×</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+
+        ${filtered.length > visible.length ? `
+          <button type="button" class="btn-secondary" id="rev-more-btn" style="margin-top:8px;">さらに表示（残り${filtered.length - visible.length}件）</button>
+        ` : ''}
+      </section>
     `;
 
-    container.querySelectorAll('.rev-solve-btn').forEach(btn => {
-      btn.addEventListener('click', () => ToeicMain.startReviewItem(btn.dataset.id));
+    const weakBtn = container.querySelector('#rev-go-weak');
+    if (weakBtn) {
+      weakBtn.addEventListener('click', () => {
+        const p = Number(weakBtn.dataset.part);
+        ToeicStorage.saveSettings({ selectedPart: p });
+        ToeicMain.startPracticeSession(p);
+      });
+    }
+
+    const searchEl = container.querySelector('#rev-search');
+    if (searchEl) {
+      searchEl.addEventListener('input', (e) => {
+        reviewFilterState.search = e.target.value;
+        reviewFilterState.limit = 40;
+        const pos = e.target.selectionStart;
+        renderReview(container);
+        const ref = container.querySelector('#rev-search');
+        if (ref) { ref.focus(); try { ref.setSelectionRange(pos, pos); } catch (err) {} }
+      });
+    }
+
+    const partSel = container.querySelector('#rev-part-filter');
+    if (partSel) {
+      partSel.addEventListener('change', (e) => {
+        reviewFilterState.part = e.target.value;
+        reviewFilterState.limit = 40;
+        renderReview(container);
+      });
+    }
+
+    container.querySelector('#rev-status-chips').addEventListener('click', (e) => {
+      const b = e.target.closest('.chip');
+      if (!b) return;
+      reviewFilterState.status = b.dataset.st;
+      reviewFilterState.limit = 40;
+      renderReview(container);
+    });
+
+    const batchExp = container.querySelector('#rev-batch-explain');
+    if (batchExp) batchExp.addEventListener('click', () => ToeicMain.startSavedBatch(filtered.map(x => x.id), 'review_graded'));
+    const batchRetry = container.querySelector('#rev-batch-retry');
+    if (batchRetry) batchRetry.addEventListener('click', () => ToeicMain.startSavedBatch(filtered.map(x => x.id), 'solve'));
+
+    container.querySelectorAll('.rev-open-explain').forEach(btn => {
+      btn.addEventListener('click', () => ToeicMain.startSavedItem(btn.dataset.id, 'review_graded'));
+    });
+    container.querySelectorAll('.rev-open-solve').forEach(btn => {
+      btn.addEventListener('click', () => ToeicMain.startSavedItem(btn.dataset.id, 'solve'));
+    });
+    container.querySelectorAll('.rev-pin-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pinned = ToeicStorage.togglePinSavedProblem(btn.dataset.id);
+        if (typeof showToast === 'function') showToast(pinned ? '★ ピン留めしたよ' : 'ピン留めを外したよ');
+        renderReview(container);
+      });
     });
     container.querySelectorAll('.rev-del-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        ToeicStorage.removeReviewItem(btn.dataset.id);
+        ToeicStorage.removeSavedProblem(btn.dataset.id);
         renderReview(container);
         ToeicMain.refreshTabBadges();
       });
     });
+
+    const moreBtn = container.querySelector('#rev-more-btn');
+    if (moreBtn) {
+      moreBtn.addEventListener('click', () => {
+        reviewFilterState.limit += 40;
+        renderReview(container);
+      });
+    }
   }
 
   function renderSettings(container) {
@@ -240,7 +443,7 @@ window.ToeicHubUI = (() => {
 
     container.innerHTML = `
       <section class="card">
-        <div class="section-label">Gemini API 設定（Part 2〜7 生成用）</div>
+        <div class="section-label">Gemini API 設定（Part 2〜7 生成＆単語辞書取得用）</div>
         <div class="form-group">
           <label for="set-api-key">Gemini APIキー（ブラウザ内localStorageのみ保存）</label>
           <div class="input-with-btn">
@@ -258,7 +461,10 @@ window.ToeicHubUI = (() => {
 
         <div class="form-group">
           <label for="set-custom-model">任意のモデル名（手動指定・空欄ならプリセット優先）</label>
-          <input type="text" id="set-custom-model" value="${escapeHtml(s.customModel)}" placeholder="例: gemini-2.5-flash-preview-05-20">
+          <div class="input-with-btn">
+            <input type="text" id="set-custom-model" value="${escapeHtml(s.customModel)}" placeholder="空欄のまま推奨">
+            <button type="button" class="btn-sm" id="set-clear-custom-model" style="flex-shrink:0;">クリア</button>
+          </div>
         </div>
 
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
@@ -269,7 +475,17 @@ window.ToeicHubUI = (() => {
       </section>
 
       <section class="card">
-        <div class="section-label">音声読み上げ（TTS）設定（Part 2〜4用）</div>
+        <div class="section-label">表示・音声読み上げ（TTS）設定</div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">未登録の英単語に薄い下線を表示</div>
+            <div class="setting-desc">ONにすると単語帳にない語をタップしてすぐ登録しやすい</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-miss-underline" ${s.showMissUnderline !== false ? 'checked' : ''}>
+            <span class="slider"></span>
+          </label>
+        </div>
         <div class="setting-row col">
           <div class="setting-label">デフォルト再生速度</div>
           <div class="chip-row" id="set-tts-rate">
@@ -320,28 +536,35 @@ window.ToeicHubUI = (() => {
       <section class="card">
         <div class="section-label">Part 2〜7 データ管理（単語帳データとは完全分離）</div>
         <div style="display:flex;flex-direction:column;gap:8px;">
-          <button type="button" class="btn-secondary" id="set-export-json">Part 2〜7 履歴・復習キューをJSON書き出し</button>
+          <button type="button" class="btn-secondary" id="set-export-json">全保存問題・履歴・統計をJSON書き出し</button>
           <label class="btn-secondary" style="text-align:center;cursor:pointer;display:block;padding:10px;">
             JSONから復元する
             <input type="file" id="set-import-json" accept=".json,application/json" style="display:none;">
           </label>
-          <button type="button" class="btn-danger" id="set-reset-p27">Part 2〜7 の履歴・統計のみリセット</button>
+          <button type="button" class="btn-danger" id="set-reset-p27">Part 2〜7 の保存問題・統計のみリセット</button>
         </div>
       </section>
     `;
 
     const keyInput = container.querySelector('#set-api-key');
+    const customModelInp = container.querySelector('#set-custom-model');
     container.querySelector('#set-toggle-key').addEventListener('click', (e) => {
       const hidden = keyInput.type === 'password';
       keyInput.type = hidden ? 'text' : 'password';
       e.target.textContent = hidden ? '隠す' : '表示';
+    });
+    container.querySelector('#set-clear-custom-model').addEventListener('click', () => {
+      customModelInp.value = '';
+      ToeicStorage.saveSettings({ customModel: '' });
+      ToeicPrefetch.clear();
+      if (typeof showToast === 'function') showToast('任意のモデル名をクリアしたよ');
     });
 
     const saveApi = () => {
       ToeicStorage.saveSettings({
         apiKey: keyInput.value.trim(),
         modelPreset: container.querySelector('#set-model-preset').value,
-        customModel: container.querySelector('#set-custom-model').value.trim()
+        customModel: customModelInp.value.trim()
       });
       ToeicPrefetch.clear();
     };
@@ -364,6 +587,11 @@ window.ToeicHubUI = (() => {
         out.style.color = 'var(--wrong)';
         out.textContent = '✗ ' + err.message;
       }
+    });
+
+    container.querySelector('#set-miss-underline').addEventListener('change', (e) => {
+      ToeicStorage.saveSettings({ showMissUnderline: e.target.checked });
+      ToeicVocabLinker.applyMissUnderlineBodyClass();
     });
 
     container.querySelector('#set-tts-rate').addEventListener('click', (e) => {
@@ -411,8 +639,8 @@ window.ToeicHubUI = (() => {
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          ToeicStorage.importBackupJson(String(reader.result || ''));
-          if (typeof showToast === 'function') showToast('Part 2〜7 データを復元しました');
+          const info = ToeicStorage.importBackupJson(String(reader.result || ''));
+          if (typeof showToast === 'function') showToast(`Part 2〜7 データを復元したよ（保存問題 ${info.savedCount}件）`);
           ToeicMain.refreshTabBadges();
         } catch (err) {
           if (typeof showToast === 'function') showToast(err.message);
@@ -422,14 +650,14 @@ window.ToeicHubUI = (() => {
     });
 
     container.querySelector('#set-reset-p27').addEventListener('click', () => {
-      if (!confirm('Part 2〜7 の履歴・統計・復習キューをすべてリセットしますか？（単語帳のデータは残ります）')) return;
+      if (!confirm('Part 2〜7 の全保存問題・履歴・統計をリセットしますか？（単語帳のデータは残ります）')) return;
       ToeicStorage.resetAllData();
       ToeicMain.refreshTabBadges();
       if (typeof showToast === 'function') showToast('Part 2〜7 データをリセットしました');
     });
   }
 
-  return { renderHub, renderReview, renderSettings };
+  return { renderHub, renderReview, renderSettings, DIFF_OPTIONS };
 })();
 
 window.ToeicMain = (() => {
@@ -446,6 +674,16 @@ window.ToeicMain = (() => {
   let lastVocabView = 'view-home';
   let session = null;
   let returnToProblemState = null;
+
+  // 実戦ミックス時は本番のように基礎〜難問を重み付き抽選
+  function rollDifficulty(requestedMode) {
+    if (requestedMode !== 'real_mix') return requestedMode || '730';
+    const r = Math.random();
+    if (r < 0.20) return '500';
+    if (r < 0.50) return '600';
+    if (r < 0.80) return '730';
+    return '860+';
+  }
 
   function mountShell() {
     const shell = document.querySelector('.app-shell');
@@ -555,7 +793,7 @@ window.ToeicMain = (() => {
   function getGenOptions() {
     const s = ToeicStorage.getSettings();
     return {
-      scoreBand: s.targetScore || '730',
+      scoreBand: s.targetScore || 'real_mix',
       weakVocabPriority: !!s.weakVocabPriority
     };
   }
@@ -564,65 +802,111 @@ window.ToeicMain = (() => {
     const mod = PART_MODULES[part] && PART_MODULES[part]();
     if (!mod) throw new Error(`Part ${part} モジュールが見つかりません`);
     const targetVocab = opts.weakVocabPriority ? ToeicVocabLinker.pickWeakVocab(4) : [];
-    const prompt = mod.buildPrompt(Object.assign({}, opts, { targetVocab }));
+    const actualBand = rollDifficulty(opts.scoreBand);
+    const prompt = mod.buildPrompt(Object.assign({}, opts, { scoreBand: actualBand, targetVocab }));
     const data = await ToeicAPI.generateProblem(prompt);
     data._uid = 'p' + part + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-    data._scoreBand = opts.scoreBand;
+    data._requestedMode = opts.scoreBand;
+    data._actualScoreBand = actualBand;
+    data._scoreBand = actualBand;
     data._targetVocab = targetVocab.map(w => w.word);
     return data;
   }
 
   function updatePrefetchBadge() {
     const el = document.getElementById('toeic-prefetch-pill');
-    if (!el || !session || session.reviewId) return;
+    if (!el || !session || session.isSavedMode) return;
     const st = ToeicPrefetch.getStatus(session.part, getGenOptions());
     el.className = 'toeic-pill ' + (st === 'ready' ? 'ready' : '');
     el.textContent = st === 'ready' ? '⚡ 次の問題 準備完了' : (st === 'loading' ? '⏳ 次を先読み中...' : '待機中');
   }
 
-  async function loadCurrentProblem(preloadedData) {
+  async function loadCurrentProblem(preloadedData, renderModeOverride) {
     const playEl = document.getElementById('view-toeic-play');
     if (!playEl || !session) return;
-    const mod = PART_MODULES[session.part]();
+
+    const currentSaved = session.isSavedMode ? ToeicStorage.getSavedProblemById(session.savedIds[session.reviewIdx]) : null;
+    const partNum = currentSaved ? currentSaved.part : session.part;
+    const mod = PART_MODULES[partNum]();
     const opts = getGenOptions();
+    const renderMode = renderModeOverride || session.renderMode || 'solve';
+
+    const progressLabel = session.isSavedMode
+      ? `${renderMode === 'review_graded' ? '見直し' : '解き直し'} ${session.reviewIdx + 1}/${session.savedIds.length}`
+      : (session.maxCount === Infinity ? `${session.index}問目` : `${session.index}/${session.maxCount}`);
 
     playEl.innerHTML = `
       <div class="toeic-play-topbar">
         <button type="button" class="toeic-audio-btn" id="play-back-btn">← 戻る</button>
-        <span class="toeic-pill accent">${mod.title}（${session.reviewId ? '復習' : `${session.index}問目`}）</span>
-        <span class="toeic-pill" id="toeic-prefetch-pill"></span>
+        <span class="toeic-pill accent">${mod.title}（${progressLabel}）</span>
+        <button type="button" class="toeic-audio-btn" id="play-quick-add-btn">＋単語登録</button>
+      </div>
+      <div class="toeic-play-subbar">
+        ${!session.isSavedMode
+          ? `<span class="toeic-pill ${opts.scoreBand === 'real_mix' ? 'mix' : ''}">${opts.scoreBand === 'real_mix' ? '🎲 実戦ミックス（難易度ランダム）' : `レベル：${opts.scoreBand}点帯`}</span>
+             <span class="toeic-pill" id="toeic-prefetch-pill"></span>`
+          : `<span class="toeic-pill">${escapeHtml(currentSaved ? `${currentSaved.scoreBand}点帯${currentSaved.requestedMode === 'real_mix' ? '(実戦)' : ''}` : '')}</span>
+             <button type="button" class="toeic-mini-play" id="play-toggle-saved-mode">${renderMode === 'review_graded' ? '解き直しに切替' : '解説表示に切替'}</button>`}
       </div>
       <div id="toeic-play-body">
         <div class="toeic-loading">
           <div class="toeic-spinner"></div>
-          <div>AIが Part ${session.part}（${opts.scoreBand}点帯）の問題を生成中...</div>
+          <div>AIが Part ${partNum}${opts.scoreBand === 'real_mix' ? '（実戦ミックス）' : `（${opts.scoreBand}点帯）`}の問題を生成中...</div>
         </div>
       </div>
-      <div id="toeic-play-footer" style="margin-top:12px;"></div>
+      <div id="toeic-play-footer" style="margin-top:14px;"></div>
     `;
+
     playEl.querySelector('#play-back-btn').addEventListener('click', () => {
       ToeicTTS.stop();
-      switchSuiteTab(session.reviewId ? 'toeic-review' : 'toeic-hub');
+      switchSuiteTab(session.isSavedMode ? 'toeic-review' : 'toeic-hub');
+    });
+    playEl.querySelector('#play-quick-add-btn').addEventListener('click', () => {
+      ToeicVocabModal.openQuickAdd('', '');
     });
 
-    try {
-      const data = preloadedData || await ToeicPrefetch.take(session.part, opts, (o) => generateForPart(session.part, o));
-      session.currentData = data;
-      session.graded = false;
+    const toggleModeBtn = playEl.querySelector('#play-toggle-saved-mode');
+    if (toggleModeBtn && currentSaved) {
+      toggleModeBtn.addEventListener('click', () => {
+        ToeicTTS.stop();
+        const nextMode = renderMode === 'review_graded' ? 'solve' : 'review_graded';
+        session.renderMode = nextMode;
+        loadCurrentProblem(currentSaved.problem, nextMode);
+      });
+    }
 
-      if (!session.reviewId && (session.maxCount === Infinity || session.index < session.maxCount)) {
-        ToeicPrefetch.warm(session.part, opts, (o) => generateForPart(session.part, o));
+    try {
+      const data = preloadedData || await ToeicPrefetch.take(partNum, opts, (o) => generateForPart(partNum, o));
+      session.currentData = data;
+      session.part = partNum;
+      session.graded = (renderMode === 'review_graded');
+
+      if (!session.isSavedMode && (session.maxCount === Infinity || session.index < session.maxCount)) {
+        ToeicPrefetch.warm(partNum, opts, (o) => generateForPart(partNum, o));
       }
       updatePrefetchBadge();
 
       const body = playEl.querySelector('#toeic-play-body');
-      const targetBanner = (data._targetVocab && data._targetVocab.length)
+      const targetBanner = (!session.isSavedMode && data._targetVocab && data._targetVocab.length)
         ? `<div style="font-size:11px;color:var(--text-sub);margin-bottom:8px;">🎯 苦手単語連動：${data._targetVocab.map(w => escapeHtml(w)).join(', ')}</div>`
         : '';
       body.innerHTML = targetBanner + '<div id="toeic-part-mount"></div>';
 
+      const uid = data._uid;
+      const savedNow = uid ? ToeicStorage.getSavedProblemById(uid) : null;
+
       mod.render(body.querySelector('#toeic-part-mount'), data, {
-        onGraded: ({ correct, total, summary }) => {
+        mode: renderMode,
+        initialPicks: (currentSaved && currentSaved.userPicks) || {},
+        isPinned: !!(savedNow && savedNow.pinned),
+        onTogglePin: () => {
+          if (!data._uid) return false;
+          const res = ToeicStorage.togglePinSavedProblem(data._uid);
+          refreshTabBadges();
+          if (typeof showToast === 'function') showToast(res ? '★ 復習リストにピン留めしたよ' : 'ピン留めを外したよ');
+          return res;
+        },
+        onGraded: ({ correct, total, userPicks, summary, summaryJa }) => {
           session.graded = true;
           const allCorrect = correct === total;
           if (typeof playSoundCorrect === 'function' && typeof playSoundWrong === 'function') {
@@ -630,18 +914,37 @@ window.ToeicMain = (() => {
             else playSoundWrong();
           }
 
-          if (session.reviewId) {
-            ToeicStorage.markReviewResult(session.reviewId, allCorrect);
+          // 正解・不正解・一部正解すべてを全問アーカイブに自動保存！
+          ToeicStorage.saveSolvedProblem({
+            part: partNum,
+            problemObj: data,
+            correct,
+            total,
+            userPicks,
+            summary,
+            summaryJa
+          });
+
+          if (session.isSavedMode && currentSaved) {
+            ToeicStorage.markReviewResult(currentSaved.id, allCorrect);
           } else {
-            ToeicStorage.recordAttempt(session.part, correct, total, { scoreBand: data._scoreBand, title: summary });
+            ToeicStorage.recordAttempt(partNum, correct, total, {
+              actualScoreBand: data._actualScoreBand || data._scoreBand,
+              scoreBand: data._scoreBand,
+              title: summary
+            });
             if (!allCorrect) {
-              ToeicStorage.enqueueReview(session.part, data, summary);
+              ToeicStorage.enqueueReview(partNum, data, summary);
             }
           }
           refreshTabBadges();
           renderNextFooter();
         }
       });
+
+      if (renderMode === 'review_graded') {
+        renderNextFooter();
+      }
     } catch (err) {
       playEl.querySelector('#toeic-play-body').innerHTML = `
         <div class="card">
@@ -661,11 +964,36 @@ window.ToeicMain = (() => {
   function renderNextFooter() {
     const foot = document.getElementById('toeic-play-footer');
     if (!foot || !session) return;
-    if (session.reviewId) {
-      foot.innerHTML = `<button type="button" class="btn-primary" id="btn-finish-review">復習一覧へ戻る</button>`;
-      foot.querySelector('#btn-finish-review').addEventListener('click', () => switchSuiteTab('toeic-review'));
+    if (session.isSavedMode) {
+      const hasPrev = session.reviewIdx > 0;
+      const hasNext = session.reviewIdx + 1 < session.savedIds.length;
+      foot.innerHTML = `
+        <div style="display:flex;gap:8px;">
+          ${hasPrev ? `<button type="button" class="btn-secondary" id="btn-prev-saved" style="flex:1;">← 前の問題</button>` : ''}
+          ${hasNext
+            ? `<button type="button" class="btn-primary" id="btn-next-saved" style="flex:1.4;">次の問題へ →</button>`
+            : `<button type="button" class="btn-primary" id="btn-finish-review" style="flex:1.4;">復習一覧へ戻る</button>`}
+        </div>
+      `;
+      const prevBtn = foot.querySelector('#btn-prev-saved');
+      if (prevBtn) prevBtn.addEventListener('click', () => {
+        session.reviewIdx -= 1;
+        const item = ToeicStorage.getSavedProblemById(session.savedIds[session.reviewIdx]);
+        window.scrollTo(0, 0);
+        loadCurrentProblem(item ? item.problem : null, session.renderMode);
+      });
+      const nextBtn = foot.querySelector('#btn-next-saved');
+      if (nextBtn) nextBtn.addEventListener('click', () => {
+        session.reviewIdx += 1;
+        const item = ToeicStorage.getSavedProblemById(session.savedIds[session.reviewIdx]);
+        window.scrollTo(0, 0);
+        loadCurrentProblem(item ? item.problem : null, session.renderMode);
+      });
+      const finBtn = foot.querySelector('#btn-finish-review');
+      if (finBtn) finBtn.addEventListener('click', () => switchSuiteTab('toeic-review'));
       return;
     }
+
     const hasMore = session.maxCount === Infinity || session.index < session.maxCount;
     foot.innerHTML = hasMore
       ? `<button type="button" class="btn-primary" id="btn-next-toeic">次の問題へ進む →</button>`
@@ -675,7 +1003,7 @@ window.ToeicMain = (() => {
       nextBtn.addEventListener('click', () => {
         session.index += 1;
         window.scrollTo(0, 0);
-        loadCurrentProblem(null);
+        loadCurrentProblem(null, 'solve');
       });
     }
     const finBtn = foot.querySelector('#btn-finish-toeic');
@@ -685,21 +1013,63 @@ window.ToeicMain = (() => {
   function startPracticeSession(part) {
     const s = ToeicStorage.getSettings();
     const maxCount = s.sessionCount === 'infinite' ? Infinity : (Number(s.sessionCount) || 3);
-    session = { part: Number(part), index: 1, maxCount, reviewId: null, currentData: null, graded: false };
+    session = {
+      isSavedMode: false,
+      part: Number(part),
+      index: 1,
+      maxCount,
+      renderMode: 'solve',
+      currentData: null,
+      graded: false
+    };
     activeSuiteTab = 'toeic-hub';
     syncTabButtons();
     window.showView('view-toeic-play');
-    loadCurrentProblem(null);
+    loadCurrentProblem(null, 'solve');
   }
 
-  function startReviewItem(reviewId) {
-    const item = ToeicStorage.getReviewQueue().find(i => i.id === reviewId);
+  function startSavedItem(savedId, renderMode) {
+    const item = ToeicStorage.getSavedProblemById(savedId);
     if (!item || !item.problem) return;
-    session = { part: item.part, index: 1, maxCount: 1, reviewId: item.id, currentData: item.problem, graded: false };
+    session = {
+      isSavedMode: true,
+      savedIds: [item.id],
+      reviewIdx: 0,
+      part: item.part,
+      renderMode: renderMode || 'review_graded',
+      currentData: item.problem,
+      graded: renderMode === 'review_graded'
+    };
     activeSuiteTab = 'toeic-review';
     syncTabButtons();
     window.showView('view-toeic-play');
-    loadCurrentProblem(item.problem);
+    loadCurrentProblem(item.problem, session.renderMode);
+  }
+
+  function startSavedBatch(idList, renderMode) {
+    const validIds = (idList || []).filter(id => {
+      const it = ToeicStorage.getSavedProblemById(id);
+      return it && it.problem;
+    });
+    if (!validIds.length) return;
+    const first = ToeicStorage.getSavedProblemById(validIds[0]);
+    session = {
+      isSavedMode: true,
+      savedIds: validIds,
+      reviewIdx: 0,
+      part: first.part,
+      renderMode: renderMode || 'review_graded',
+      currentData: first.problem,
+      graded: renderMode === 'review_graded'
+    };
+    activeSuiteTab = 'toeic-review';
+    syncTabButtons();
+    window.showView('view-toeic-play');
+    loadCurrentProblem(first.problem, session.renderMode);
+  }
+
+  function startReviewItem(reviewId) {
+    startSavedItem(reviewId, 'solve');
   }
 
   function jumpToVocabWord(wordId) {
@@ -739,7 +1109,7 @@ window.ToeicMain = (() => {
   function returnToProblem() {
     const y = returnToProblemState ? returnToProblemState.scrollY : 0;
     returnToProblemState = null;
-    activeSuiteTab = session && session.reviewId ? 'toeic-review' : 'toeic-hub';
+    activeSuiteTab = session && session.isSavedMode ? 'toeic-review' : 'toeic-hub';
     syncTabButtons();
     window.showView('view-toeic-play', true);
     setTimeout(() => window.scrollTo(0, y), 40);
@@ -749,6 +1119,7 @@ window.ToeicMain = (() => {
     mountShell();
     wrapExistingShowView();
     ToeicVocabLinker.buildIndex(true);
+    ToeicVocabLinker.applyMissUnderlineBodyClass();
     ToeicPrefetch.onStatusChange(updatePrefetchBadge);
     refreshTabBadges();
   }
@@ -762,6 +1133,8 @@ window.ToeicMain = (() => {
   return {
     switchSuiteTab,
     startPracticeSession,
+    startSavedItem,
+    startSavedBatch,
     startReviewItem,
     jumpToVocabWord,
     returnToProblem,

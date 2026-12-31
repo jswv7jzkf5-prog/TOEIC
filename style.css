@@ -2618,9 +2618,8 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   color: var(--accent-text);
 }
 
-
 /* =========================================================
-   TOEIC Part 2〜7 統合スイート用スタイル
+   TOEIC Part 2〜7 統合スイート用スタイル (v2)
    ========================================================= */
 .suite-tabs {
   position: sticky;
@@ -2670,7 +2669,7 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
 #view-toeic-play,
 #view-toeic-review,
 #view-toeic-settings {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 40px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 44px);
   max-width: 640px;
   width: 100%;
   margin: 0 auto;
@@ -2738,17 +2737,26 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   margin-bottom: 10px;
   flex-wrap: wrap;
 }
+.toeic-play-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
 .toeic-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: 11px;
   font-weight: 800;
-  padding: 4px 9px;
+  padding: 3px 8px;
   border-radius: 99px;
   background: var(--surface-2);
   color: var(--text-sub);
   border: 1px solid var(--border);
+  white-space: nowrap;
 }
 .toeic-pill.accent {
   background: var(--accent-soft);
@@ -2759,6 +2767,21 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   background: var(--correct-bg);
   color: var(--correct);
   border-color: var(--correct-border);
+}
+.toeic-pill.mix {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.toeic-pill.ok {
+  background: var(--correct-bg);
+  color: var(--correct);
+  border-color: var(--correct-border);
+}
+.toeic-pill.ng {
+  background: var(--wrong-bg);
+  color: var(--wrong);
+  border-color: var(--wrong-border);
 }
 
 /* 音声コントロール */
@@ -2779,12 +2802,12 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   flex-wrap: wrap;
 }
 .toeic-audio-btn {
-  padding: 8px 12px;
+  padding: 7px 11px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 800;
   cursor: pointer;
 }
@@ -2792,6 +2815,11 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   background: var(--accent);
   color: var(--accent-text);
   border-color: var(--accent);
+}
+.toeic-audio-btn.pinned {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: var(--warn);
 }
 .toeic-speed-row {
   display: flex;
@@ -2859,6 +2887,7 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 /* Part 6 / 7 文書風デザイン */
@@ -2950,6 +2979,7 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   border-radius: var(--radius-md);
   padding: 13px;
   margin-bottom: 10px;
+  scroll-margin-top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 56px);
 }
 .toeic-q-stem {
   font-size: 15px;
@@ -2976,6 +3006,9 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   gap: 9px;
   align-items: flex-start;
   cursor: pointer;
+}
+.toeic-choice-btn.is-static {
+  cursor: default;
 }
 .toeic-choice-btn.selected {
   border-color: var(--accent);
@@ -3004,8 +3037,16 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   justify-content: center;
   flex-shrink: 0;
 }
+.toeic-choice-btn.correct .toeic-choice-letter {
+  background: var(--correct);
+  color: #ffffff;
+}
+.toeic-choice-btn.wrong .toeic-choice-letter {
+  background: var(--wrong);
+  color: #ffffff;
+}
 
-/* 根拠ハイライト & 単語帳リンクハイライト */
+/* 根拠ハイライト & 単語帳リンクハイライト（登録済 & 未登録） */
 .toeic-evidence-hl {
   background: var(--warn-bg);
   color: inherit;
@@ -3026,22 +3067,111 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   border-radius: 3px;
   cursor: pointer;
 }
-.vocab-hit:active {
-  opacity: 0.7;
+.vocab-hit:active { opacity: 0.7; }
+
+.vocab-miss {
+  display: inline;
+  padding: 0 1px;
+  margin: 0;
+  border: none;
+  border-bottom: 1px dashed transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  border-radius: 2px;
+  cursor: pointer;
+}
+body.toeic-show-miss .vocab-miss {
+  border-bottom-color: var(--text-muted);
+}
+.vocab-miss:active {
+  background: var(--warn-bg);
 }
 
-/* 解説ブロック & AIミニチャット */
+/* 判定バナー & 解説ブロック */
+.toeic-judge-banner {
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-top: 10px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 2px solid var(--border-strong);
+  background: var(--surface);
+}
+.toeic-judge-banner.is-correct {
+  background: var(--correct-bg);
+  border: 3px double var(--correct-border);
+  color: var(--correct);
+}
+.toeic-judge-banner.is-wrong {
+  background: var(--wrong-bg);
+  border: 2.5px dashed var(--wrong-border);
+  color: var(--wrong);
+}
+.toeic-judge-banner.is-partial {
+  background: var(--warn-bg);
+  border: 2.5px solid var(--warn);
+  color: var(--warn);
+}
+.toeic-judge-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.toeic-judge-title {
+  font-size: 17px;
+  font-weight: 900;
+}
+.toeic-judge-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.toeic-q-jump-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.toeic-explain-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-sub);
+}
+.toeic-toolbar-btns {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
 .toeic-explain-box {
   background: var(--surface);
   border: 1.5px solid var(--border-strong);
   border-radius: var(--radius-md);
   padding: 14px;
-  margin-top: 12px;
+  margin-top: 8px;
 }
 .toeic-explain-sec {
-  margin-bottom: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1.5px solid var(--border);
 }
 .toeic-explain-sec:last-child {
   margin-bottom: 0;
@@ -3049,28 +3179,207 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   border-bottom: none;
 }
 .toeic-explain-h {
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
   font-weight: 900;
   color: var(--accent);
+  margin-bottom: 8px;
+}
+.toeic-sec-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 900;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+.toeic-explain-h-left {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ① 4択/3択の同じ行まとめ */
+.toeic-sum-group {
+  margin-bottom: 10px;
+}
+.toeic-sum-group:last-child { margin-bottom: 0; }
+.toeic-sum-group-head {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text);
+  background: var(--surface-2);
+  padding: 5px 9px;
+  border-radius: 6px;
   margin-bottom: 5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.toeic-sum-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.toeic-sum-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border-left: 3.5px solid var(--border-strong);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.toeic-sum-row.is-correct {
+  background: var(--correct-bg);
+  border-left-color: var(--correct-border);
+}
+.toeic-sum-row.is-wrong-pick {
+  background: var(--wrong-bg);
+  border-left-color: var(--wrong-border);
+}
+.toeic-sum-letter {
+  font-weight: 900;
+  font-size: 12px;
+  color: var(--text-sub);
+  flex-shrink: 0;
+  min-width: 24px;
+}
+.toeic-sum-row.is-correct .toeic-sum-letter { color: var(--correct); }
+.toeic-sum-row.is-wrong-pick .toeic-sum-letter { color: var(--wrong); }
+.toeic-sum-main {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.toeic-sum-en {
+  font-weight: 800;
+  color: var(--text);
+}
+.toeic-sum-sep {
+  color: var(--text-muted);
+  margin: 0 5px;
+  font-weight: 700;
+}
+.toeic-sum-ja {
+  color: var(--text-sub);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.toeic-sum-mark {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.toeic-sum-mark.is-correct {
+  color: var(--correct);
+  background: var(--surface);
+  border: 1px solid var(--correct-border);
+}
+.toeic-sum-mark.is-wrong-pick {
+  color: var(--wrong);
+  background: var(--surface);
+  border: 1px solid var(--wrong-border);
+}
+.toeic-sum-mark.is-neutral {
+  color: var(--text-muted);
+}
+
+/* ② 全文翻訳カード */
+.toeic-trans-box {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 11px 12px;
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.toeic-trans-pair {
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--border-strong);
+}
+.toeic-trans-pair:last-child { border-bottom: none; padding-bottom: 0; }
+.toeic-trans-pair:first-child { padding-top: 0; }
+.toeic-trans-spk {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--accent);
+  margin-right: 5px;
+}
+.toeic-trans-en-sub {
+  font-size: 13px;
+  color: var(--text-sub);
+  line-height: 1.6;
+  margin-bottom: 2px;
+}
+
+/* ③ 解説・誤答・SVOC色分け */
+.toeic-sub-h {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-sub);
+  margin: 10px 0 5px;
+}
+.toeic-sub-h:first-child { margin-top: 0; }
+.toeic-rationale-box {
+  background: var(--accent-soft);
+  border-left: 3.5px solid var(--accent);
+  border-radius: 6px;
+  padding: 9px 11px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
 }
 .toeic-distractor-item {
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.6;
   padding: 7px 9px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
+  border-left: 3px solid var(--border-strong);
   margin-bottom: 5px;
 }
 .toeic-svoc-box {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-  line-height: 1.65;
+  font-size: 13.5px;
+  line-height: 1.8;
   background: var(--surface-2);
-  padding: 9px 10px;
+  padding: 9px 11px;
   border-radius: var(--radius-sm);
   white-space: pre-wrap;
 }
+.svoc-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 0 5px;
+  border-radius: 4px;
+  margin-right: 2px;
+  color: #ffffff;
+  background: var(--accent);
+}
+.svoc-tag.s { background: #2b6cb0; }
+.svoc-tag.v { background: #c53030; }
+.svoc-tag.o { background: #2f855a; }
+.svoc-tag.c { background: #b7791f; }
+.svoc-tag.m { background: #6b7280; }
+
+/* AIチャット */
 .toeic-chat-log {
   display: flex;
   flex-direction: column;
@@ -3108,13 +3417,43 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
-  font-size: 15px;
+  font-size: 16px;
 }
 
-/* 復習・分析バー */
-.toeic-stat-bar-row {
+/* 復習・分析バー & 全問保存リスト */
+.toeic-summary-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  text-align: center;
   margin-bottom: 10px;
 }
+@media (max-width: 390px) {
+  .toeic-summary-grid-4 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.toeic-kpi-box {
+  background: var(--surface-2);
+  padding: 9px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+.toeic-kpi-lbl {
+  font-size: 10.5px;
+  color: var(--text-sub);
+  font-weight: 700;
+}
+.toeic-kpi-val {
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 1.25;
+}
+
+.toeic-stat-bar-row {
+  margin-bottom: 9px;
+}
+.toeic-stat-bar-row:last-child { margin-bottom: 0; }
 .toeic-stat-bar-head {
   display: flex;
   justify-content: space-between;
@@ -3123,7 +3462,7 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   margin-bottom: 4px;
 }
 .toeic-stat-track {
-  height: 9px;
+  height: 8px;
   border-radius: 99px;
   background: var(--surface-2);
   overflow: hidden;
@@ -3136,15 +3475,80 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
 .toeic-stat-fill.weak { background: var(--wrong); }
 .toeic-stat-fill.good { background: var(--correct); }
 
-.toeic-review-item {
+.toeic-filter-controls {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
 }
-.toeic-review-item:last-child { border-bottom: none; }
+.toeic-filter-row-2 {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 6px;
+}
+.toeic-saved-card {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 11px;
+  margin-bottom: 8px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.toeic-saved-card:last-child { margin-bottom: 0; }
+.toeic-saved-card.status-correct {
+  border-left-color: var(--correct-border);
+  background: var(--correct-bg);
+}
+.toeic-saved-card.status-wrong {
+  border-left-color: var(--wrong-border);
+  background: var(--wrong-bg);
+}
+.toeic-saved-card.status-partial {
+  border-left-color: var(--warn);
+  background: var(--warn-bg);
+}
+.toeic-saved-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.toeic-saved-en {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.4;
+}
+.toeic-saved-ja {
+  font-size: 12px;
+  color: var(--text-sub);
+  line-height: 1.4;
+}
+.toeic-saved-actions {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.toeic-saved-date {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+/* 高コントラスト対応 */
+[data-contrast="high"] .toeic-saved-card.status-correct,
+[data-contrast="high"] .toeic-saved-card.status-wrong,
+[data-contrast="high"] .toeic-saved-card.status-partial,
+[data-contrast="high"] .toeic-sum-row.is-correct,
+[data-contrast="high"] .toeic-sum-row.is-wrong-pick {
+  background: var(--surface);
+}
+[data-contrast="high"] .toeic-sum-row.is-correct { border-left-width: 5px; }
+[data-contrast="high"] .toeic-sum-row.is-wrong-pick { border-left-width: 5px; border-left-style: dashed; }
 
 /* ローディング */
 .toeic-loading {
@@ -3165,7 +3569,7 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
 }
 @keyframes toeicSpin { to { transform: rotate(360deg); } }
 
-/* 単語詳細モーダル & 戻るバー */
+/* 単語詳細モーダル・即登録モーダル・戻るバー */
 .toeic-vocab-head {
   display: flex;
   justify-content: space-between;
@@ -3183,6 +3587,19 @@ button.vocab-meaning.is-masked .vocab-meaning-mask-label {
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 10px;
+}
+.toeic-ai-status {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  margin-bottom: 8px;
+}
+.toeic-ai-status.err {
+  color: var(--wrong);
+  background: var(--wrong-bg);
 }
 .toeic-return-bar {
   position: fixed;
