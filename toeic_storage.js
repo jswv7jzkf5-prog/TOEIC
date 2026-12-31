@@ -10,7 +10,8 @@ window.ToeicStorage = (() => {
     REVIEW: PREFIX + 'review_queue',
     STATS: PREFIX + 'stats',
     DIFF_STATS: PREFIX + 'diff_stats',
-    SAVED_PROBLEMS: PREFIX + 'saved_problems'
+    SAVED_PROBLEMS: PREFIX + 'saved_problems',
+    PREFETCH_POOL: PREFIX + 'prefetch_pool'
   };
 
   const MAX_SAVED_PROBLEMS = 300;
@@ -18,7 +19,7 @@ window.ToeicStorage = (() => {
 
   const DEFAULT_SUITE_SETTINGS = {
     apiKey: '',
-    modelPreset: 'gemini-2.5-flash',
+    modelPreset: 'gemini-4-hydrogen',
     customModel: '',
     ttsRate: 1.0,
     ttsAutoPlay: true,
@@ -27,7 +28,10 @@ window.ToeicStorage = (() => {
     weakVocabPriority: true,
     showMissUnderline: true,   // 未登録英単語に薄い下線を表示（タップ即登録しやすくする）
     sessionCount: 'infinite',  // '1' | '3' | '5' | 'infinite'
-    selectedPart: 5
+    selectedPart: 5,
+    fastMode: true,            // 旧2.5互換フラグ
+    thinkingProfile: 'auto',   // 'auto' | 'low' | 'medium' | 'high'（Gemini 4 thinkingLevel制御）
+    autoPrefetchMode: 'all_1'  // 'all_1' | 'all_2' | 'current_2' | 'off'
   };
 
   const DEFAULT_PART_STATS = () => ({
@@ -96,7 +100,7 @@ window.ToeicStorage = (() => {
   function getActiveModel() {
     const s = getSettings();
     const custom = String(s.customModel || '').trim();
-    return custom || s.modelPreset || 'gemini-2.5-flash';
+    return custom || s.modelPreset || 'gemini-4-hydrogen';
   }
 
   function getStats() {
@@ -395,6 +399,51 @@ window.ToeicStorage = (() => {
     };
   }
 
+  // ===== 永続ストックキュー（アプリ再起動後も待ち時間0秒で開く用） =====
+  function getPrefetchPool() {
+    const raw = readJson(SKEYS.PREFETCH_POOL, {});
+    return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  }
+
+  function savePrefetchPool(poolObj) {
+    if (!poolObj || typeof poolObj !== 'object') return false;
+    // 全体の保存件数を抑えて既存データ領域を圧迫しないようにする
+    const keys = Object.keys(poolObj);
+    const cleaned = {};
+    let total = 0;
+    const flat = [];
+    keys.forEach(k => {
+      const arr = Array.isArray(poolObj[k]) ? poolObj[k].filter(Boolean).slice(0, 4) : [];
+      if (arr.length) {
+        cleaned[k] = arr;
+        total += arr.length;
+        arr.forEach((item, idx) => flat.push({ k, idx, ts: (item && item._cachedAt) || 0 }));
+      }
+    });
+
+    if (total > 18) {
+      flat.sort((a, b) => a.ts - b.ts);
+      const dropCount = total - 18;
+      const dropSet = new Set(flat.slice(0, dropCount).map(x => `${x.k}#${x.idx}`));
+      Object.keys(cleaned).forEach(k => {
+        cleaned[k] = cleaned[k].filter((_, idx) => !dropSet.has(`${k}#${idx}`));
+        if (!cleaned[k].length) delete cleaned[k];
+      });
+    }
+
+    if (writeJson(SKEYS.PREFETCH_POOL, cleaned)) return true;
+    // 容量不足なら各キー最新1問だけにして再試行
+    const slim = {};
+    Object.keys(cleaned).forEach(k => {
+      if (cleaned[k].length) slim[k] = [cleaned[k][0]];
+    });
+    return writeJson(SKEYS.PREFETCH_POOL, slim);
+  }
+
+  function clearPrefetchPool() {
+    localStorage.removeItem(SKEYS.PREFETCH_POOL);
+  }
+
   function resetAllData() {
     localStorage.removeItem(SKEYS.HISTORY);
     localStorage.removeItem(SKEYS.REVIEW);
@@ -426,6 +475,9 @@ window.ToeicStorage = (() => {
     removeSavedProblem,
     exportBackupJson,
     importBackupJson,
+    getPrefetchPool,
+    savePrefetchPool,
+    clearPrefetchPool,
     resetAllData
   };
 })();

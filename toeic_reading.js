@@ -170,7 +170,44 @@ Return strictly this JSON schema:
     });
   }
 
-  return { part: 5, title: 'Part 5 短文穴埋め', buildPrompt, render };
+  function buildBatchPrompt(opts, count) {
+    const n = Math.max(1, Math.min(3, Number(count) || 3));
+    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
+      ? `Spread these target TOEIC vocabulary words naturally across different items: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+      : '';
+    const diffInstr = opts.scoreBand === 'real_mix'
+      ? `Vary difficulty across the ${n} items (mixing from 500, 600, 730, 860+). Set each item's "difficultyBand" accurately to one of "500", "600", "730", "860+".`
+      : `Calibrate all ${n} items for target score ${opts.scoreBand} and set "difficultyBand": "${opts.scoreBand}".`;
+    return `Create ${n} distinct authentic TOEIC Reading Part 5 (Incomplete Sentences) questions in one JSON object (vary grammar/pos/vocabulary categories).
+${diffInstr}
+${vocabHint}
+Use "_______" for the single blank. For ALL 4 choices in every item, provide concise Japanese meaning WITH part of speech (e.g., "承認する（動）"). Keep explanations concise.
+Return strictly this JSON schema:
+{
+  "items": [
+    {
+      "difficultyBand": "730",
+      "categoryJa": "品詞問題 / 語彙問題 / 動詞の形・時制 / 接続詞・前置詞 / 代名詞・関係詞",
+      "sentenceEn": "Business sentence with _______ for the blank.",
+      "completedSentenceEn": "Full completed sentence.",
+      "translationJa": "完成文の自然な日本語訳",
+      "choices": [
+        { "letter": "A", "textEn": "option A", "meaningJa": "意味・品詞", "whyWrong": "短い不正解理由（正解は空文字）" },
+        { "letter": "B", "textEn": "option B", "meaningJa": "意味・品詞", "whyWrong": "短い不正解理由" },
+        { "letter": "C", "textEn": "option C", "meaningJa": "意味・品詞", "whyWrong": "短い不正解理由" },
+        { "letter": "D", "textEn": "option D", "meaningJa": "意味・品詞", "whyWrong": "短い不正解理由" }
+      ],
+      "answer": "A or B or C or D",
+      "evidencePhrase": "正解の決め手になる短い英語フレーズ",
+      "rationaleJa": "正解の決め手（簡潔）",
+      "svocNote": "完成文のSVOC（[S] [V] [O] [C] [M]タグ付き）",
+      "keyVocabNote": "重要語句（簡潔）"
+    }
+  ]
+}`;
+  }
+
+  return { part: 5, title: 'Part 5 短文穴埋め', buildPrompt, buildBatchPrompt, render };
 })();
 
 window.ToeicPart6 = (() => {

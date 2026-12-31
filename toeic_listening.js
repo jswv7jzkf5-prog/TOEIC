@@ -233,7 +233,42 @@ Return strictly this JSON schema:
     }
   }
 
-  return { part: 2, title: 'Part 2 応答問題', buildPrompt, render };
+  function buildBatchPrompt(opts, count) {
+    const n = Math.max(1, Math.min(3, Number(count) || 2));
+    const vocabHint = (opts.targetVocab && opts.targetVocab.length)
+      ? `Spread these target TOEIC vocabulary words across different items naturally: ${opts.targetVocab.map(w => w.word).join(', ')}.`
+      : '';
+    const diffInstr = opts.scoreBand === 'real_mix'
+      ? `Vary difficulty across the ${n} items (mixing from 500, 600, 730, 860+). Set each item's "difficultyBand" accurately to one of "500", "600", "730", "860+".`
+      : `Calibrate all ${n} items for target score ${opts.scoreBand} and set "difficultyBand": "${opts.scoreBand}".`;
+    return `Create ${n} distinct authentic TOEIC Listening Part 2 (Question-Response) items in one JSON object.
+${diffInstr}
+${vocabHint}
+Include varied realistic TOEIC traps (similar sounds, indirect answers, Wh-question vs Yes/No). Keep explanations concise.
+Return strictly this JSON schema:
+{
+  "items": [
+    {
+      "difficultyBand": "600",
+      "questionEn": "Spoken question or statement",
+      "questionJa": "日本語訳",
+      "speakerGender": "female or male",
+      "choices": [
+        { "letter": "A", "textEn": "Response A", "textJa": "日本語訳A", "whyWrongOrRight": "短い理由" },
+        { "letter": "B", "textEn": "Response B", "textJa": "日本語訳B", "whyWrongOrRight": "短い理由" },
+        { "letter": "C", "textEn": "Response C", "textJa": "日本語訳C", "whyWrongOrRight": "短い理由" }
+      ],
+      "answer": "A or B or C",
+      "trapType": "ひっかけ種別",
+      "rationaleJa": "正解の決め手（簡潔）",
+      "svocNote": "チャンク・構造解説（[S]/[V]/[O]/[C]/[M]タグ付き）",
+      "keyVocabNote": "重要表現（簡潔）"
+    }
+  ]
+}`;
+  }
+
+  return { part: 2, title: 'Part 2 応答問題', buildPrompt, buildBatchPrompt, render };
 })();
 
 window.ToeicPart3 = (() => {
