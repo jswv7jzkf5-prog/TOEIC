@@ -228,12 +228,18 @@ function storageGet(key, fallback) {
 function storageSet(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    if (window.ToeicCloudSync && typeof window.ToeicCloudSync.notifyLocalChange === 'function') {
+      window.ToeicCloudSync.notifyLocalChange(key);
+    }
   } catch (e) {}
 }
 
 function storageRemove(key) {
   try {
     localStorage.removeItem(key);
+    if (window.ToeicCloudSync && typeof window.ToeicCloudSync.notifyLocalChange === 'function') {
+      window.ToeicCloudSync.notifyLocalChange(key);
+    }
   } catch (e) {}
 }
 
@@ -351,6 +357,8 @@ function initData() {
   const savedSet = storageGet(KEYS.SETTINGS, null);
   if (savedSet && typeof savedSet === 'object') {
     settings = Object.assign({}, DEFAULT_SETTINGS, savedSet);
+  } else {
+    settings = Object.assign({}, DEFAULT_SETTINGS);
   }
 
   const cWords = storageGet(KEYS.CUSTOM_WORDS, []);
@@ -388,6 +396,29 @@ function initData() {
 
   rebuildWordsList();
 }
+
+window.reloadVocabAppFromStorage = function (opts) {
+  const o = opts || {};
+  if (o.resetActiveSession) {
+    clearTimeout(smartTimer);
+    smartTimer = null;
+    quiz = null;
+    fc = null;
+    resultJumpReturn = null;
+    if (typeof stopAudioPlayer === 'function') stopAudioPlayer();
+  }
+  initData();
+  if (typeof applyTheme === 'function') applyTheme();
+  if (typeof renderHome === 'function') renderHome();
+  const histView = document.getElementById('view-history');
+  if (histView && histView.classList.contains('active') && typeof renderHistory === 'function') {
+    renderHistory();
+  }
+  const vocabView = document.getElementById('view-vocab');
+  if (vocabView && vocabView.classList.contains('active') && typeof renderVocab === 'function') {
+    renderVocab();
+  }
+};
 
 /* =========================================================
    5. ユーティリティ（品詞・同義語・忘却判定・穴埋め・日別ログ・音声・効果音）

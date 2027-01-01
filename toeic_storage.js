@@ -177,6 +177,9 @@ window.ToeicStorage = (() => {
   function writeJson(key, val) {
     try {
       localStorage.setItem(key, JSON.stringify(val));
+      if (window.ToeicCloudSync && typeof window.ToeicCloudSync.notifyLocalChange === 'function') {
+        window.ToeicCloudSync.notifyLocalChange(key);
+      }
       return true;
     } catch (e) {
       return false;
@@ -851,6 +854,9 @@ window.ToeicStorage = (() => {
 
   function clearPrefetchPool() {
     localStorage.removeItem(SKEYS.PREFETCH_POOL);
+    if (window.ToeicCloudSync && typeof window.ToeicCloudSync.notifyLocalChange === 'function') {
+      window.ToeicCloudSync.notifyLocalChange(SKEYS.PREFETCH_POOL);
+    }
   }
 
   function resetAllData() {
@@ -861,6 +867,9 @@ window.ToeicStorage = (() => {
     localStorage.removeItem(SKEYS.SAVED_PROBLEMS);
     localStorage.removeItem(SKEYS.DIVERSITY_LOG);
     localStorage.removeItem(SKEYS.DIVERSITY_ROT);
+    if (window.ToeicCloudSync && typeof window.ToeicCloudSync.notifyLocalChange === 'function') {
+      window.ToeicCloudSync.notifyLocalChange('p27_reset_all');
+    }
   }
 
   return {
@@ -901,5 +910,910 @@ window.ToeicStorage = (() => {
     formatDiversityPrompt,
     mixTargetVocab,
     resetAllData
+  };
+})();
+
+
+/* =========================================================
+   Firebase Auth (Googleログイン) + Firestore 全データ自動同期エンジン
+   - ユーザーごと完全分離：users/{uid}/sync_meta/state + sync_chunks/chunk_N
+   - 1MB上限対策の自動チャンク分割＋バッチ一括書き込み
+   - オフライン耐性（localStorage優先＋オンライン復帰時自動同期）
+   ========================================================= */
+window.ToeicCloudSync = (() => {
+  const FIREBASE_SDK_VER = '10.14.1';
+  const FIREBASE_CONFIG = {
+    apiKey: "AIzaSyAkgDi7OEQU0Y16W6xpl2lLDaNJbI7Lbt4",
+    authDomain: "toeic-sync-app.firebaseapp.com",
+    projectId: "toeic-sync-app",
+    storageBucket: "toeic-sync-app.firebasestorage.app",
+    messagingSenderId: "885461404771",
+    appId: "1:885461404771:web:84c1f647c9eeadc4957c56"
+  };
+
+  // 全同期対象キー（重要データを先頭、サイズが大きいキャッシュを末尾に配置）
+  const SYNC_KEYS = [
+    'toeic_settings_v2',
+    'toeic_stats_v2',
+    'toeic_review_v2',
+    'toeic_bookmarks_v2',
+    'toeic_mastered_v2',
+    'toeic_notes_v2',
+    'toeic_history_v2',
+    'toeic_daily_log_v2',
+    'toeic_custom_words_v2',
+    'toeic_deleted_ids_v2',
+    'toeic_session_v2',
+    'toeic_suite_p27_v1_settings',
+    'toeic_suite_p27_v1_stats',
+    'toeic_suite_p27_v1_diff_stats',
+    'toeic_suite_p27_v1_history',
+    'toeic_suite_p27_v1_review_queue',
+    'toeic_suite_p27_v1_saved_problems',
+    'toeic_suite_p27_v1_diversity_log',
+    'toeic_suite_p27_v1_diversity_rotation',
+    'toeic_phonetics_v2',
+    'toeic_suite_p27_v1_prefetch_pool'
+  ];
+
+  const META_KEY = 'toeic_cloud_sync_meta_v1';
+  const CHUNK_CHAR_LIMIT = 200000; // 日本語3バイト換算でも600KB以下（Firestore 1MB制限を安全に回避）
+  const DEBOUNCE_MS = 2200;
+  const MAX_WAIT_MS = 12000;
+
+  let initialized = false;
+  let sdkLoadPromise = null;
+  let sdkReady = false;
+  let auth = null;
+  let db = null;
+  let currentUser = null;
+  let metaUnsub = null;
+
+  let status = 'init'; // 'init' | 'signed_out' | 'syncing' | 'synced' | 'pending' | 'update' | 'conflict' | 'offline' | 'error'
+  let lastError = '';
+  let dirty = false;
+  let isApplyingRemote = false;
+  let syncInFlight = false;
+  let repushQueued = false;
+  let debounceTimer = null;
+  let maxWaitTimer = null;
+  let lastFocusCheckAt = 0;
+
+  let pendingRemotePull = false;
+  let pendingRemoteMeta = null;
+  let conflictState = null;
+
+  const stateListeners = [];
+  const dataAppliedListeners = [];
+
+  function genDeviceId() {
+    return 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function loadMeta() {
+    try {
+      const raw = localStorage.getItem(META_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (!parsed.deviceId) parsed.deviceId = genDeviceId();
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    return {
+      uid: null,
+      lastUid: null,
+      email: '',
+      deviceId: genDeviceId(),
+      localUpdatedAt: 0,
+      lastCloudUpdatedAt: 0,
+      lastSyncedAt: 0,
+      lastChunkCount: 0,
+      lastBytes: 0
+    };
+  }
+
+  let meta = loadMeta();
+
+  function saveMeta() {
+    try {
+      localStorage.setItem(META_KEY, JSON.stringify(meta));
+    } catch (e) {}
+  }
+
+  function emitState() {
+    const snap = getState();
+    stateListeners.forEach(fn => {
+      try { fn(snap); } catch (e) {}
+    });
+  }
+
+  function emitDataApplied(info) {
+    dataAppliedListeners.forEach(fn => {
+      try { fn(info); } catch (e) {}
+    });
+  }
+
+  function setStatus(nextStatus, errMsg) {
+    status = nextStatus;
+    if (typeof errMsg === 'string') lastError = errMsg;
+    else if (nextStatus === 'synced' || nextStatus === 'signed_out') lastError = '';
+    emitState();
+  }
+
+  function loadScriptOnce(src) {
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[src="${src}"]`);
+      if (existing) {
+        if (existing.dataset.loaded === '1') { resolve(); return; }
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => reject(new Error('SDK読込失敗')), { once: true });
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = () => { s.dataset.loaded = '1'; resolve(); };
+      s.onerror = () => reject(new Error('Firebase SDKを読み込めませんでした（オフラインの可能性があります）'));
+      document.head.appendChild(s);
+    });
+  }
+
+  function ensureSdkLoaded() {
+    if (sdkReady && window.firebase && auth && db) return Promise.resolve();
+    if (sdkLoadPromise) return sdkLoadPromise;
+
+    const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VER}/`;
+    sdkLoadPromise = (async () => {
+      if (!(window.firebase && window.firebase.initializeApp)) {
+        await loadScriptOnce(base + 'firebase-app-compat.js');
+      }
+      await Promise.all([
+        (window.firebase && window.firebase.auth) ? Promise.resolve() : loadScriptOnce(base + 'firebase-auth-compat.js'),
+        (window.firebase && window.firebase.firestore) ? Promise.resolve() : loadScriptOnce(base + 'firebase-firestore-compat.js')
+      ]);
+
+      if (!window.firebase.apps || window.firebase.apps.length === 0) {
+        window.firebase.initializeApp(FIREBASE_CONFIG);
+      }
+      auth = window.firebase.auth();
+      db = window.firebase.firestore();
+      sdkReady = true;
+    })().catch(err => {
+      sdkLoadPromise = null;
+      throw err;
+    });
+
+    return sdkLoadPromise;
+  }
+
+  function safeParseLocal(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      return JSON.parse(raw);
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function getLocalSummary() {
+    const st = safeParseLocal('toeic_stats_v2', {});
+    const hist = safeParseLocal('toeic_history_v2', []);
+    const customW = safeParseLocal('toeic_custom_words_v2', []);
+    const savedP = safeParseLocal('toeic_suite_p27_v1_saved_problems', []);
+    const p27Set = safeParseLocal('toeic_suite_p27_v1_settings', {});
+    const vocabStudied = (st && typeof st === 'object') ? Object.keys(st).length : 0;
+    return {
+      vocabStudied,
+      vocabHistory: Array.isArray(hist) ? hist.length : 0,
+      customWords: Array.isArray(customW) ? customW.length : 0,
+      p27Saved: Array.isArray(savedP) ? savedP.length : 0,
+      hasApiKey: !!(p27Set && String(p27Set.apiKey || '').trim()),
+      updatedAt: meta.localUpdatedAt || 0
+    };
+  }
+
+  function hasMeaningfulLocalData() {
+    const sum = getLocalSummary();
+    if (sum.vocabStudied > 0 || sum.vocabHistory > 0 || sum.customWords > 0 || sum.p27Saved > 0 || sum.hasApiKey) {
+      return true;
+    }
+    const checkKeys = ['toeic_review_v2', 'toeic_bookmarks_v2', 'toeic_mastered_v2', 'toeic_notes_v2', 'toeic_daily_log_v2', 'toeic_suite_p27_v1_history'];
+    for (let i = 0; i < checkKeys.length; i++) {
+      const val = safeParseLocal(checkKeys[i], null);
+      if (Array.isArray(val) && val.length > 0) return true;
+      if (val && typeof val === 'object' && Object.keys(val).length > 0) return true;
+    }
+    return false;
+  }
+
+  function collectLocalPayload() {
+    const keys = {};
+    let keyCount = 0;
+    SYNC_KEYS.forEach(k => {
+      try {
+        const raw = localStorage.getItem(k);
+        if (raw !== null) {
+          keys[k] = raw;
+          keyCount++;
+        }
+      } catch (e) {}
+    });
+    const json = JSON.stringify({ schemaVersion: 1, keys });
+    return { json, keyCount };
+  }
+
+  function isUserBusyInQuiz() {
+    const busyIds = ['view-quiz', 'view-toeic-play', 'view-flashcard'];
+    return busyIds.some(id => {
+      const el = document.getElementById(id);
+      return !!(el && el.classList.contains('active'));
+    });
+  }
+
+  function clearAllLocalSyncedKeys() {
+    isApplyingRemote = true;
+    try {
+      SYNC_KEYS.forEach(k => {
+        try { localStorage.removeItem(k); } catch (e) {}
+      });
+    } finally {
+      isApplyingRemote = false;
+    }
+  }
+
+  function applyRemotePayload(keysObj, cloudMeta, reason) {
+    isApplyingRemote = true;
+    try {
+      SYNC_KEYS.forEach(k => {
+        try {
+          if (keysObj && Object.prototype.hasOwnProperty.call(keysObj, k) && typeof keysObj[k] === 'string') {
+            localStorage.setItem(k, keysObj[k]);
+          } else {
+            localStorage.removeItem(k);
+          }
+        } catch (e) {
+          // 容量上限時は末尾のキャッシュ系をスキップして重要データを守る
+        }
+      });
+      const ts = Number(cloudMeta && cloudMeta.updatedAt) || Date.now();
+      if (currentUser) {
+        meta.uid = currentUser.uid;
+        meta.lastUid = currentUser.uid;
+        meta.email = currentUser.email || '';
+      }
+      meta.localUpdatedAt = ts;
+      meta.lastCloudUpdatedAt = ts;
+      meta.lastSyncedAt = Date.now();
+      meta.lastChunkCount = Number(cloudMeta && cloudMeta.chunkCount) || 1;
+      meta.lastBytes = Number(cloudMeta && cloudMeta.totalBytes) || 0;
+      saveMeta();
+      dirty = false;
+      pendingRemotePull = false;
+      pendingRemoteMeta = null;
+      clearPushTimers();
+    } finally {
+      isApplyingRemote = false;
+    }
+
+    setStatus('synced', '');
+    emitDataApplied({ reason: reason || 'pull', cloudMeta });
+  }
+
+  function clearPushTimers() {
+    if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+    if (maxWaitTimer) { clearTimeout(maxWaitTimer); maxWaitTimer = null; }
+  }
+
+  function getUserRefs(uid) {
+    const userDoc = db.collection('users').doc(uid);
+    return {
+      metaRef: userDoc.collection('sync_meta').doc('state'),
+      chunksCol: userDoc.collection('sync_chunks')
+    };
+  }
+
+  function formatFirestoreError(err) {
+    const code = (err && err.code) ? String(err.code) : '';
+    const msg = (err && err.message) ? String(err.message) : '';
+    if (code === 'permission-denied') return 'Firestoreのアクセス権限エラー。セキュリティルールを確認してね。';
+    if (code === 'unavailable' || !navigator.onLine) return 'オフライン中（ネット接続後に自動で同期するよ）';
+    if (code === 'auth/unauthorized-domain') return '承認済みドメイン未登録。Firebase ConsoleのAuthentication設定を確認してね。';
+    if (code === 'auth/popup-blocked') return 'ポップアップがブロックされました。ブラウザ設定を確認してもう一度試してね。';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return 'ログインをキャンセルしました。';
+    if (code === 'auth/network-request-failed') return 'ネットワークエラーでログインできませんでした。';
+    return msg || '同期エラーが発生しました';
+  }
+
+  async function pullFromCloud(uid, cloudMetaHint, reason) {
+    if (!db || !uid) return false;
+    setStatus('syncing', '');
+    try {
+      const { metaRef, chunksCol } = getUserRefs(uid);
+      let cMeta = cloudMetaHint;
+      if (!cMeta) {
+        const snap = await metaRef.get();
+        if (!snap.exists) {
+          setStatus('synced', '');
+          return false;
+        }
+        cMeta = snap.data();
+      }
+
+      const chunkCount = Math.max(0, Number(cMeta.chunkCount) || 0);
+      if (chunkCount === 0) {
+        applyRemotePayload({}, cMeta, reason);
+        return true;
+      }
+
+      const reads = [];
+      for (let i = 0; i < chunkCount; i++) {
+        reads.push(chunksCol.doc(`chunk_${i}`).get());
+      }
+      const docs = await Promise.all(reads);
+      let joined = '';
+      for (let i = 0; i < docs.length; i++) {
+        if (!docs[i].exists) throw new Error(`クラウドデータの一部（chunk_${i}）が見つかりません`);
+        const d = docs[i].data();
+        joined += String((d && d.data) || '');
+      }
+
+      const parsed = JSON.parse(joined);
+      const keysObj = (parsed && parsed.keys && typeof parsed.keys === 'object') ? parsed.keys : {};
+      applyRemotePayload(keysObj, cMeta, reason);
+      return true;
+    } catch (err) {
+      const isOff = !navigator.onLine || (err && err.code === 'unavailable');
+      setStatus(isOff ? 'offline' : 'error', formatFirestoreError(err));
+      return false;
+    }
+  }
+
+  async function pushToCloud(opts) {
+    const o = opts || {};
+    if (!currentUser || !db) return false;
+    if (isApplyingRemote || conflictState) return false;
+    if (!navigator.onLine) {
+      dirty = true;
+      setStatus('offline', 'オフライン中（ネット接続後に自動で同期するよ）');
+      return false;
+    }
+    if (syncInFlight) {
+      repushQueued = true;
+      return false;
+    }
+
+    clearPushTimers();
+    syncInFlight = true;
+    if (!o.silent) setStatus('syncing', '');
+
+    try {
+      const uid = currentUser.uid;
+      const { metaRef, chunksCol } = getUserRefs(uid);
+      const { json, keyCount } = collectLocalPayload();
+
+      const chunks = [];
+      for (let i = 0; i < json.length; i += CHUNK_CHAR_LIMIT) {
+        chunks.push(json.slice(i, i + CHUNK_CHAR_LIMIT));
+      }
+      if (chunks.length === 0) chunks.push('{"schemaVersion":1,"keys":{}}');
+
+      const now = Date.now();
+      const updatedAt = Math.max(now, (meta.lastCloudUpdatedAt || 0) + 1);
+      const summary = getLocalSummary();
+      const prevChunkCount = Math.max(meta.lastChunkCount || 0, chunks.length);
+
+      const batch = db.batch();
+      for (let i = 0; i < chunks.length; i++) {
+        batch.set(chunksCol.doc(`chunk_${i}`), {
+          index: i,
+          data: chunks[i],
+          updatedAt
+        });
+      }
+      for (let i = chunks.length; i < prevChunkCount; i++) {
+        batch.delete(chunksCol.doc(`chunk_${i}`));
+      }
+      batch.set(metaRef, {
+        schemaVersion: 1,
+        updatedAt,
+        deviceId: meta.deviceId,
+        chunkCount: chunks.length,
+        keyCount,
+        totalBytes: json.length,
+        email: currentUser.email || '',
+        summary: {
+          vocabStudied: summary.vocabStudied,
+          vocabHistory: summary.vocabHistory,
+          customWords: summary.customWords,
+          p27Saved: summary.p27Saved,
+          hasApiKey: summary.hasApiKey
+        }
+      });
+
+      await batch.commit();
+
+      meta.uid = uid;
+      meta.lastUid = uid;
+      meta.email = currentUser.email || '';
+      meta.localUpdatedAt = updatedAt;
+      meta.lastCloudUpdatedAt = updatedAt;
+      meta.lastSyncedAt = Date.now();
+      meta.lastChunkCount = chunks.length;
+      meta.lastBytes = json.length;
+      saveMeta();
+
+      dirty = false;
+      setStatus('synced', '');
+      return true;
+    } catch (err) {
+      dirty = true;
+      const isOff = !navigator.onLine || (err && err.code === 'unavailable');
+      setStatus(isOff ? 'offline' : 'error', formatFirestoreError(err));
+      return false;
+    } finally {
+      syncInFlight = false;
+      if (repushQueued && currentUser && !conflictState) {
+        repushQueued = false;
+        schedulePush();
+      }
+    }
+  }
+
+  function schedulePush() {
+    if (!currentUser || conflictState || isApplyingRemote) return;
+    if (!navigator.onLine) {
+      setStatus('offline', 'オフライン中（ネット接続後に自動で同期するよ）');
+      return;
+    }
+    if (status !== 'syncing') setStatus('pending', '');
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      pushToCloud();
+    }, DEBOUNCE_MS);
+    if (!maxWaitTimer) {
+      maxWaitTimer = setTimeout(() => {
+        maxWaitTimer = null;
+        if (dirty) pushToCloud();
+      }, MAX_WAIT_MS);
+    }
+  }
+
+  function notifyLocalChange() {
+    if (isApplyingRemote) return;
+    meta.localUpdatedAt = Date.now();
+    saveMeta();
+    if (!currentUser || conflictState) return;
+    dirty = true;
+    schedulePush();
+  }
+
+  function detachMetaListener() {
+    if (typeof metaUnsub === 'function') {
+      try { metaUnsub(); } catch (e) {}
+      metaUnsub = null;
+    }
+  }
+
+  function attachMetaListener(uid) {
+    detachMetaListener();
+    if (!db || !uid) return;
+    const { metaRef } = getUserRefs(uid);
+    metaUnsub = metaRef.onSnapshot(
+      (snap) => {
+        if (!currentUser || currentUser.uid !== uid || conflictState) return;
+        if (!snap.exists) return;
+        const remote = snap.data();
+        if (!remote) return;
+        const remoteTs = Number(remote.updatedAt) || 0;
+        if (remote.deviceId === meta.deviceId && remoteTs <= (meta.lastCloudUpdatedAt || 0)) {
+          return;
+        }
+        if (remoteTs > (meta.lastCloudUpdatedAt || 0) && remoteTs > (meta.localUpdatedAt || 0)) {
+          if (isUserBusyInQuiz()) {
+            pendingRemotePull = true;
+            pendingRemoteMeta = remote;
+            setStatus('update', '');
+          } else {
+            pullFromCloud(uid, remote, 'realtime_pull').then(ok => {
+              if (ok && typeof showToast === 'function') {
+                showToast('他端末の最新データを同期しました');
+              }
+            });
+          }
+        }
+      },
+      (err) => {
+        if (!currentUser) return;
+        const isOff = !navigator.onLine || (err && err.code === 'unavailable');
+        setStatus(isOff ? 'offline' : 'error', formatFirestoreError(err));
+      }
+    );
+  }
+
+  async function handleSignedInUser(user) {
+    currentUser = user;
+    conflictState = null;
+    pendingRemotePull = false;
+    pendingRemoteMeta = null;
+    setStatus('syncing', '');
+
+    const prevUid = meta.uid || meta.lastUid || null;
+    const isAccountSwitch = !!(prevUid && prevUid !== user.uid);
+    const isSameAccount = !!(prevUid && prevUid === user.uid);
+
+    try {
+      const { metaRef } = getUserRefs(user.uid);
+      const snap = await metaRef.get();
+      const cloudExists = snap.exists;
+      const cloudMeta = cloudExists ? snap.data() : null;
+      const cloudTs = cloudMeta ? (Number(cloudMeta.updatedAt) || 0) : 0;
+
+      if (isAccountSwitch) {
+        // 別アカウントに切替：前の人のローカルデータは絶対アップロードせず隔離する
+        if (cloudExists) {
+          await pullFromCloud(user.uid, cloudMeta, 'account_switch');
+          if (typeof showToast === 'function') showToast(`アカウント切替：${user.email || 'クラウドデータ'} を読み込みました`);
+        } else {
+          applyRemotePayload({}, { updatedAt: Date.now(), chunkCount: 0, totalBytes: 0 }, 'account_switch');
+          await pushToCloud({ silent: true });
+          if (typeof showToast === 'function') showToast('新しいアカウントで同期を開始しました');
+        }
+        attachMetaListener(user.uid);
+        return;
+      }
+
+      if (isSameAccount) {
+        if (cloudExists) {
+          const localTs = Number(meta.localUpdatedAt) || 0;
+          if (cloudTs > localTs && !dirty) {
+            await pullFromCloud(user.uid, cloudMeta, 'auto_pull');
+          } else if (cloudTs > (meta.lastCloudUpdatedAt || 0) && cloudTs > localTs) {
+            await pullFromCloud(user.uid, cloudMeta, 'auto_pull');
+          } else if (localTs > cloudTs || dirty) {
+            await pushToCloud();
+          } else {
+            meta.uid = user.uid;
+            meta.lastUid = user.uid;
+            meta.email = user.email || '';
+            meta.lastCloudUpdatedAt = cloudTs;
+            meta.lastSyncedAt = Date.now();
+            meta.lastChunkCount = Number(cloudMeta.chunkCount) || 1;
+            meta.lastBytes = Number(cloudMeta.totalBytes) || 0;
+            saveMeta();
+            setStatus('synced', '');
+          }
+        } else {
+          await pushToCloud();
+        }
+        attachMetaListener(user.uid);
+        return;
+      }
+
+      // 初回ログイン（このブラウザに未紐付け）
+      const localHasData = hasMeaningfulLocalData();
+      if (cloudExists) {
+        if (!localHasData) {
+          await pullFromCloud(user.uid, cloudMeta, 'first_pull');
+          attachMetaListener(user.uid);
+          if (typeof showToast === 'function') showToast('クラウドから学習データを読み込みました');
+        } else {
+          // 端末とクラウドの両方にデータあり → ユーザーに選択してもらう
+          conflictState = {
+            uid: user.uid,
+            email: user.email || '',
+            cloudMeta,
+            localSummary: getLocalSummary()
+          };
+          setStatus('conflict', '');
+        }
+      } else {
+        meta.uid = user.uid;
+        meta.lastUid = user.uid;
+        meta.email = user.email || '';
+        saveMeta();
+        await pushToCloud();
+        attachMetaListener(user.uid);
+        if (typeof showToast === 'function') showToast('クラウド自動同期を開始しました');
+      }
+    } catch (err) {
+      const isOff = !navigator.onLine || (err && err.code === 'unavailable');
+      setStatus(isOff ? 'offline' : 'error', formatFirestoreError(err));
+    }
+  }
+
+  async function resolveConflict(choice) {
+    if (!conflictState || !currentUser) return false;
+    const { uid, cloudMeta } = conflictState;
+    conflictState = null;
+
+    if (choice === 'cancel') {
+      await signOut({ clearLocal: false, skipFlush: true });
+      return true;
+    }
+    if (choice === 'cloud') {
+      const ok = await pullFromCloud(uid, cloudMeta, 'conflict_cloud');
+      attachMetaListener(uid);
+      if (ok && typeof showToast === 'function') showToast('クラウドのデータを読み込みました');
+      return ok;
+    }
+    if (choice === 'local') {
+      meta.uid = uid;
+      meta.lastUid = uid;
+      meta.email = currentUser.email || '';
+      meta.lastCloudUpdatedAt = Number(cloudMeta && cloudMeta.updatedAt) || 0;
+      meta.lastChunkCount = Number(cloudMeta && cloudMeta.chunkCount) || 0;
+      saveMeta();
+      const ok = await pushToCloud();
+      attachMetaListener(uid);
+      if (ok && typeof showToast === 'function') showToast('この端末のデータをクラウドに保存しました');
+      return ok;
+    }
+    return false;
+  }
+
+  async function signInWithGoogle(opts) {
+    const o = opts || {};
+    try {
+      // 切替時かつ未送信データがあれば先に今のアカウントへ保存
+      if (o.switchAccount && currentUser && dirty && navigator.onLine) {
+        await pushToCloud({ silent: true });
+      }
+      if (!sdkReady || !auth) {
+        setStatus('syncing', '');
+        await ensureSdkLoaded();
+      }
+      const provider = new window.firebase.auth.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+
+      try {
+        await auth.signInWithPopup(provider);
+      } catch (popupErr) {
+        const code = popupErr && popupErr.code ? String(popupErr.code) : '';
+        if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+          await auth.signInWithRedirect(provider);
+          return;
+        }
+        throw popupErr;
+      }
+    } catch (err) {
+      const code = err && err.code ? String(err.code) : '';
+      const msg = formatFirestoreError(err);
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setStatus(currentUser ? 'synced' : 'signed_out', '');
+        if (typeof showToast === 'function') showToast(msg);
+      } else {
+        setStatus('error', msg);
+        if (typeof showToast === 'function') showToast(msg);
+      }
+    }
+  }
+
+  async function signOut(opts) {
+    const o = opts || {};
+    try {
+      if (!o.skipFlush && currentUser && dirty && navigator.onLine && !conflictState) {
+        await pushToCloud({ silent: true });
+      }
+      detachMetaListener();
+      clearPushTimers();
+      conflictState = null;
+      pendingRemotePull = false;
+      pendingRemoteMeta = null;
+
+      if (auth && currentUser) {
+        await auth.signOut();
+      }
+      currentUser = null;
+      dirty = false;
+
+      if (o.clearLocal) {
+        clearAllLocalSyncedKeys();
+        meta.uid = null;
+        meta.lastUid = null;
+        meta.email = '';
+        meta.localUpdatedAt = 0;
+        meta.lastCloudUpdatedAt = 0;
+        meta.lastSyncedAt = 0;
+        meta.lastChunkCount = 0;
+        meta.lastBytes = 0;
+        saveMeta();
+        setStatus('signed_out', '');
+        emitDataApplied({ reason: 'logout_clear' });
+        if (typeof showToast === 'function') showToast('ログアウトして端末データを初期化しました');
+      } else {
+        meta.uid = null;
+        saveMeta();
+        setStatus('signed_out', '');
+        if (typeof showToast === 'function') showToast('ログアウトしました');
+      }
+    } catch (err) {
+      setStatus('error', formatFirestoreError(err));
+    }
+  }
+
+  async function syncNow() {
+    if (!currentUser || !db) {
+      if (typeof showToast === 'function') showToast('先にGoogleでログインしてね');
+      return false;
+    }
+    if (!navigator.onLine) {
+      setStatus('offline', 'オフライン中（ネット接続後に自動で同期するよ）');
+      if (typeof showToast === 'function') showToast('オフラインのため同期できません');
+      return false;
+    }
+    if (conflictState) {
+      emitState();
+      return false;
+    }
+    setStatus('syncing', '');
+    try {
+      const { metaRef } = getUserRefs(currentUser.uid);
+      const snap = await metaRef.get();
+      if (snap.exists) {
+        const remote = snap.data();
+        const remoteTs = Number(remote.updatedAt) || 0;
+        if (remoteTs > (meta.localUpdatedAt || 0) && !dirty) {
+          const ok = await pullFromCloud(currentUser.uid, remote, 'manual_pull');
+          if (ok && typeof showToast === 'function') showToast('クラウドから最新データを同期しました');
+          return ok;
+        }
+        if (remoteTs > (meta.lastCloudUpdatedAt || 0) && remoteTs > (meta.localUpdatedAt || 0)) {
+          const ok = await pullFromCloud(currentUser.uid, remote, 'manual_pull');
+          if (ok && typeof showToast === 'function') showToast('クラウドから最新データを同期しました');
+          return ok;
+        }
+      }
+      const ok = await pushToCloud();
+      if (ok && typeof showToast === 'function') showToast('最新データをクラウドに同期しました');
+      return ok;
+    } catch (err) {
+      setStatus('error', formatFirestoreError(err));
+      if (typeof showToast === 'function') showToast(formatFirestoreError(err));
+      return false;
+    }
+  }
+
+  function applyPendingRemotePullIfReady() {
+    if (!pendingRemotePull || !currentUser || isUserBusyInQuiz()) return;
+    const targetMeta = pendingRemoteMeta;
+    pendingRemotePull = false;
+    pendingRemoteMeta = null;
+    pullFromCloud(currentUser.uid, targetMeta, 'deferred_pull').then(ok => {
+      if (ok && typeof showToast === 'function') {
+        showToast('待機していた最新データを同期しました');
+      }
+    });
+  }
+
+  async function checkRemoteOnResume() {
+    if (!currentUser || !db || conflictState || !navigator.onLine) return;
+    const now = Date.now();
+    if (now - lastFocusCheckAt < 15000) return;
+    lastFocusCheckAt = now;
+
+    if (dirty) {
+      pushToCloud({ silent: true });
+      return;
+    }
+    try {
+      const { metaRef } = getUserRefs(currentUser.uid);
+      const snap = await metaRef.get();
+      if (!snap.exists) return;
+      const remote = snap.data();
+      const remoteTs = Number(remote && remote.updatedAt) || 0;
+      if (remoteTs > (meta.lastCloudUpdatedAt || 0) && remoteTs > (meta.localUpdatedAt || 0)) {
+        if (isUserBusyInQuiz()) {
+          pendingRemotePull = true;
+          pendingRemoteMeta = remote;
+          setStatus('update', '');
+        } else {
+          await pullFromCloud(currentUser.uid, remote, 'resume_pull');
+        }
+      }
+    } catch (e) {}
+  }
+
+  function formatTime(ts) {
+    if (!ts) return '未同期';
+    const d = new Date(ts);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function getState() {
+    return {
+      sdkReady,
+      status,
+      lastError,
+      dirty,
+      pendingRemotePull,
+      conflict: conflictState,
+      user: currentUser ? {
+        uid: currentUser.uid,
+        email: currentUser.email || '',
+        displayName: currentUser.displayName || '',
+        photoURL: currentUser.photoURL || ''
+      } : null,
+      lastSyncedAt: meta.lastSyncedAt || 0,
+      lastBytes: meta.lastBytes || 0,
+      lastChunkCount: meta.lastChunkCount || 0
+    };
+  }
+
+  function init() {
+    if (initialized) return;
+    initialized = true;
+
+    window.addEventListener('online', () => {
+      if (currentUser && dirty) pushToCloud();
+      else if (currentUser) checkRemoteOnResume();
+      else if (!sdkReady) initFirebaseAsync();
+    });
+
+    window.addEventListener('offline', () => {
+      if (currentUser) setStatus('offline', 'オフライン中（ローカルに保存して復帰後に同期するよ）');
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        if (currentUser && dirty && navigator.onLine && !conflictState) {
+          pushToCloud({ silent: true });
+        }
+      } else if (document.visibilityState === 'visible') {
+        checkRemoteOnResume();
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (currentUser && dirty && navigator.onLine && !conflictState) {
+        pushToCloud({ silent: true });
+      }
+    });
+
+    initFirebaseAsync();
+  }
+
+  async function initFirebaseAsync() {
+    try {
+      await ensureSdkLoaded();
+      auth.getRedirectResult().catch(err => {
+        if (err && err.code) setStatus('error', formatFirestoreError(err));
+      });
+      auth.onAuthStateChanged((user) => {
+        if (user) {
+          handleSignedInUser(user);
+        } else {
+          detachMetaListener();
+          clearPushTimers();
+          currentUser = null;
+          conflictState = null;
+          pendingRemotePull = false;
+          pendingRemoteMeta = null;
+          setStatus('signed_out', '');
+        }
+      });
+    } catch (err) {
+      setStatus(navigator.onLine ? 'error' : 'offline', formatFirestoreError(err));
+    }
+  }
+
+  return {
+    SYNC_KEYS,
+    init,
+    notifyLocalChange,
+    signInWithGoogle,
+    signOut,
+    syncNow,
+    resolveConflict,
+    applyPendingRemotePullIfReady,
+    getState,
+    getLocalSummary,
+    formatTime,
+    onStateChange: (fn) => { if (typeof fn === 'function') stateListeners.push(fn); },
+    onDataApplied: (fn) => { if (typeof fn === 'function') dataAppliedListeners.push(fn); }
   };
 })();

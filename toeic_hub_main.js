@@ -580,6 +580,120 @@ window.ToeicHubUI = (() => {
     }
   }
 
+  function formatBytesShort(n) {
+    const b = Number(n) || 0;
+    if (b <= 0) return '0KB';
+    if (b < 1024) return `${b}B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)}KB`;
+    return `${(b / (1024 * 1024)).toFixed(2)}MB`;
+  }
+
+  function getCloudStatusBadge(st) {
+    if (!st) return { cls: '', text: '未接続' };
+    switch (st.status) {
+      case 'synced': return { cls: 'ok', text: '同期済' };
+      case 'syncing': return { cls: 'loading', text: '同期中...' };
+      case 'pending': return { cls: 'mix', text: '送信待ち' };
+      case 'update': return { cls: 'accent', text: '更新あり' };
+      case 'conflict': return { cls: 'mix', text: 'データ選択待ち' };
+      case 'offline': return { cls: 'mix', text: 'オフライン' };
+      case 'error': return { cls: 'ng', text: '同期エラー' };
+      case 'init': return { cls: '', text: '準備中...' };
+      default: return { cls: '', text: '未ログイン' };
+    }
+  }
+
+  function renderCloudPanel(targetEl, badgeEl) {
+    if (!targetEl || !window.ToeicCloudSync) return;
+    const st = ToeicCloudSync.getState();
+    const bi = getCloudStatusBadge(st);
+    if (badgeEl) {
+      badgeEl.className = 'toeic-pill' + (bi.cls ? ' ' + bi.cls : '');
+      badgeEl.textContent = bi.text;
+    }
+
+    const esc = (v) => (typeof escapeHtml === 'function' ? escapeHtml(v || '') : String(v || ''));
+
+    if (!st.user) {
+      targetEl.innerHTML = `
+        <div class="cloud-status-box ${st.status === 'error' ? 'is-error' : ''}">
+          ${st.lastError
+            ? `<strong>⚠ ${esc(st.lastError)}</strong><br>`
+            : 'Googleアカウントでログインすると、単語帳・Part 2〜7の履歴・設定・Gemini APIキーをPCとスマホで自動同期できるよ。友達と別アカウントならデータも完全に分離されるよ！'}
+        </div>
+        <button type="button" class="cloud-google-btn" data-cloud-action="login" ${st.status === 'syncing' ? 'disabled' : ''}>
+          <span>${st.status === 'syncing' ? '接続中...' : 'Googleでログインして自動同期'}</span>
+        </button>
+      `;
+    } else {
+      const initial = (st.user.displayName || st.user.email || 'G').trim().slice(0, 1).toUpperCase();
+      const avatarHtml = st.user.photoURL
+        ? `<img src="${esc(st.user.photoURL)}" alt="" referrerpolicy="no-referrer">`
+        : esc(initial);
+      const syncTimeText = ToeicCloudSync.formatTime(st.lastSyncedAt);
+      const sizeText = st.lastBytes ? ` / ${formatBytesShort(st.lastBytes)}` : '';
+      const boxCls = st.status === 'error' ? 'is-error' : (st.status === 'synced' ? 'is-synced' : '');
+      const statusDetail = st.lastError
+        ? `⚠ ${st.lastError}`
+        : (st.status === 'syncing'
+          ? 'クラウドと同期中...'
+          : (st.status === 'pending'
+            ? '変更を検知したよ（まもなく自動送信）'
+            : (st.status === 'update'
+              ? '他端末からの更新あり（演習終了後または「今すぐ同期」で反映）'
+              : `✓ 自動同期ON ・ 最終同期：${syncTimeText}${sizeText}`)));
+
+      targetEl.innerHTML = `
+        <div class="cloud-user-card">
+          <div class="cloud-avatar">${avatarHtml}</div>
+          <div class="cloud-user-info">
+            <div class="cloud-user-name">${esc(st.user.displayName || 'Googleアカウント')}</div>
+            <div class="cloud-user-email">${esc(st.user.email || st.user.uid)}</div>
+          </div>
+          <span class="toeic-pill ${bi.cls}">${bi.text}</span>
+        </div>
+
+        <div class="cloud-status-box ${boxCls}">${esc(statusDetail)}</div>
+
+        <div class="cloud-btn-grid">
+          <button type="button" class="btn-primary" data-cloud-action="sync" style="padding:9px 10px;font-size:13px;" ${st.status === 'syncing' ? 'disabled' : ''}>今すぐ同期</button>
+          <button type="button" class="btn-secondary" data-cloud-action="switch" style="padding:9px 10px;font-size:13px;" ${st.status === 'syncing' ? 'disabled' : ''}>別アカウントに切替</button>
+        </div>
+
+        <label class="cloud-clear-opt">
+          <input type="checkbox" data-cloud-clear-chk>
+          <span>ログアウト時にこの端末のデータも初期化する（共有端末向け）</span>
+        </label>
+
+        <button type="button" class="btn-secondary" data-cloud-action="logout" style="padding:9px 12px;font-size:13px;" ${st.status === 'syncing' ? 'disabled' : ''}>ログアウト</button>
+      `;
+    }
+
+    const loginBtn = targetEl.querySelector('[data-cloud-action="login"]');
+    if (loginBtn) {
+      loginBtn.addEventListener('click', () => ToeicCloudSync.signInWithGoogle({ switchAccount: false }));
+    }
+    const syncBtn = targetEl.querySelector('[data-cloud-action="sync"]');
+    if (syncBtn) {
+      syncBtn.addEventListener('click', () => ToeicCloudSync.syncNow());
+    }
+    const switchBtn = targetEl.querySelector('[data-cloud-action="switch"]');
+    if (switchBtn) {
+      switchBtn.addEventListener('click', () => ToeicCloudSync.signInWithGoogle({ switchAccount: true }));
+    }
+    const logoutBtn = targetEl.querySelector('[data-cloud-action="logout"]');
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', () => {
+        const chk = targetEl.querySelector('[data-cloud-clear-chk]');
+        const clearLocal = !!(chk && chk.checked);
+        if (clearLocal && !confirm('ログアウトしてこの端末のローカルデータを初期化しますか？（クラウド上のデータはそのまま残ります）')) {
+          return;
+        }
+        ToeicCloudSync.signOut({ clearLocal });
+      });
+    }
+  }
+
   function renderSettings(container) {
     if (!container) return;
     const s = ToeicStorage.getSettings();
@@ -589,9 +703,17 @@ window.ToeicHubUI = (() => {
 
     container.innerHTML = `
       <section class="card">
+        <div class="section-label">
+          <span>クラウド自動同期（Googleログイン）</span>
+          <span class="toeic-pill" id="set-cloud-badge">準備中...</span>
+        </div>
+        <div id="set-cloud-sync-body"></div>
+      </section>
+
+      <section class="card">
         <div class="section-label">Gemini API 設定（Part 2〜7 生成＆単語辞書取得用）</div>
         <div class="form-group">
-          <label for="set-api-key">Gemini APIキー（ブラウザ内localStorageのみ保存）</label>
+          <label for="set-api-key">Gemini APIキー（ログイン時は自分のクラウドにも自動同期）</label>
           <div class="input-with-btn">
             <input type="password" id="set-api-key" value="${escapeHtml(s.apiKey)}" placeholder="AIza...">
             <button type="button" class="btn-sm" id="set-toggle-key">表示</button>
@@ -715,6 +837,8 @@ window.ToeicHubUI = (() => {
         </div>
       </section>
     `;
+
+    renderCloudPanel(container.querySelector('#set-cloud-sync-body'), container.querySelector('#set-cloud-badge'));
 
     const keyInput = container.querySelector('#set-api-key');
     const customModelInp = container.querySelector('#set-custom-model');
@@ -857,7 +981,7 @@ window.ToeicHubUI = (() => {
     });
   }
 
-  return { renderHub, refreshHubStockUI, renderReview, renderSettings, DIFF_OPTIONS };
+  return { renderHub, refreshHubStockUI, renderReview, renderSettings, renderCloudPanel, DIFF_OPTIONS };
 })();
 
 window.ToeicMain = (() => {
@@ -1017,6 +1141,9 @@ window.ToeicMain = (() => {
         if (startBar) startBar.classList.add('hidden');
       }
       syncReturnBar(viewId);
+      if (window.ToeicCloudSync && typeof ToeicCloudSync.applyPendingRemotePullIfReady === 'function') {
+        ToeicCloudSync.applyPendingRemotePullIfReady();
+      }
     };
     wrapped._toeicWrapped = true;
     window.showView = wrapped;
@@ -1466,6 +1593,151 @@ window.ToeicMain = (() => {
     setTimeout(() => window.scrollTo(0, y), 40);
   }
 
+  function updateCloudSyncUI(st) {
+    if (!st) return;
+    const headerBtn = document.getElementById('btn-cloud-header');
+    const headerLbl = document.getElementById('cloud-header-label');
+    if (headerBtn && headerLbl) {
+      headerBtn.className = 'cloud-header-btn';
+      if (st.status === 'synced') {
+        headerBtn.classList.add('is-synced');
+        headerLbl.textContent = '同期済';
+      } else if (st.status === 'syncing') {
+        headerBtn.classList.add('is-syncing');
+        headerLbl.textContent = '同期中...';
+      } else if (st.status === 'pending') {
+        headerBtn.classList.add('is-pending');
+        headerLbl.textContent = '送信待ち';
+      } else if (st.status === 'update') {
+        headerBtn.classList.add('is-update');
+        headerLbl.textContent = '更新あり';
+      } else if (st.status === 'conflict') {
+        headerBtn.classList.add('is-pending');
+        headerLbl.textContent = '要選択';
+      } else if (st.status === 'offline') {
+        headerBtn.classList.add('is-offline');
+        headerLbl.textContent = 'オフライン';
+      } else if (st.status === 'error') {
+        headerBtn.classList.add('is-error');
+        headerLbl.textContent = '同期エラー';
+      } else {
+        headerLbl.textContent = st.user ? '同期ON' : 'ログイン';
+      }
+      headerBtn.title = st.user ? `ログイン中：${st.user.email || st.user.displayName}` : 'Googleログインで自動同期';
+    }
+
+    const modalEl = document.getElementById('modal-cloud-sync');
+    if (modalEl && modalEl.classList.contains('open')) {
+      ToeicHubUI.renderCloudPanel(document.getElementById('cloud-sync-modal-body'), null);
+    }
+
+    const settingsView = document.getElementById('view-toeic-settings');
+    if (settingsView && settingsView.classList.contains('active')) {
+      ToeicHubUI.renderCloudPanel(
+        settingsView.querySelector('#set-cloud-sync-body'),
+        settingsView.querySelector('#set-cloud-badge')
+      );
+    }
+
+    const conflictModal = document.getElementById('modal-cloud-conflict');
+    if (conflictModal) {
+      if (st.conflict) {
+        const sumBox = document.getElementById('cloud-conflict-summary');
+        const cSum = (st.conflict.cloudMeta && st.conflict.cloudMeta.summary) || {};
+        const lSum = st.conflict.localSummary || {};
+        if (sumBox) {
+          sumBox.innerHTML = `
+            <div class="cloud-compare-grid">
+              <div class="cloud-compare-box">
+                <div class="cloud-compare-title">☁ クラウド側</div>
+                <div>更新：${escapeHtml(ToeicCloudSync.formatTime(st.conflict.cloudMeta && st.conflict.cloudMeta.updatedAt))}</div>
+                <div>単語学習済：${Number(cSum.vocabStudied) || 0}語</div>
+                <div>Part 2〜7保存：${Number(cSum.p27Saved) || 0}問</div>
+                <div>APIキー：${cSum.hasApiKey ? '設定済' : '未設定'}</div>
+              </div>
+              <div class="cloud-compare-box">
+                <div class="cloud-compare-title">📱 この端末側</div>
+                <div>更新：${escapeHtml(ToeicCloudSync.formatTime(lSum.updatedAt))}</div>
+                <div>単語学習済：${Number(lSum.vocabStudied) || 0}語</div>
+                <div>Part 2〜7保存：${Number(lSum.p27Saved) || 0}問</div>
+                <div>APIキー：${lSum.hasApiKey ? '設定済' : '未設定'}</div>
+              </div>
+            </div>
+          `;
+        }
+        conflictModal.classList.add('open');
+      } else {
+        conflictModal.classList.remove('open');
+      }
+    }
+  }
+
+  function bindCloudSyncUI() {
+    if (!window.ToeicCloudSync) return;
+
+    const headerBtn = document.getElementById('btn-cloud-header');
+    if (headerBtn) {
+      headerBtn.addEventListener('click', () => {
+        ToeicHubUI.renderCloudPanel(document.getElementById('cloud-sync-modal-body'), null);
+        const modal = document.getElementById('modal-cloud-sync');
+        if (modal) modal.classList.add('open');
+      });
+    }
+
+    const useCloudBtn = document.getElementById('btn-conflict-use-cloud');
+    if (useCloudBtn) useCloudBtn.addEventListener('click', () => ToeicCloudSync.resolveConflict('cloud'));
+    const useLocalBtn = document.getElementById('btn-conflict-use-local');
+    if (useLocalBtn) useLocalBtn.addEventListener('click', () => ToeicCloudSync.resolveConflict('local'));
+    const cancelBtn = document.getElementById('btn-conflict-cancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', () => ToeicCloudSync.resolveConflict('cancel'));
+
+    ToeicCloudSync.onStateChange(updateCloudSyncUI);
+    ToeicCloudSync.onDataApplied(({ reason }) => {
+      const isSwitch = (reason === 'account_switch' || reason === 'logout_clear');
+      if (typeof window.reloadVocabAppFromStorage === 'function') {
+        window.reloadVocabAppFromStorage({ resetActiveSession: isSwitch });
+      }
+      if (typeof ToeicPrefetch.reloadFromStorage === 'function') {
+        ToeicPrefetch.reloadFromStorage();
+      }
+      ToeicVocabLinker.buildIndex(true);
+      ToeicVocabLinker.applyMissUnderlineBodyClass();
+      refreshTabBadges();
+
+      if (isSwitch) {
+        const playView = document.getElementById('view-toeic-play');
+        if (playView && playView.classList.contains('active')) {
+          switchSuiteTab('toeic-hub');
+        } else {
+          const vocabActive = ['view-quiz', 'view-result', 'view-flashcard', 'view-audio'].some(id => {
+            const el = document.getElementById(id);
+            return el && el.classList.contains('active');
+          });
+          if (vocabActive && typeof window.showView === 'function') {
+            window.showView('view-home');
+          }
+        }
+      }
+
+      const hubEl = document.getElementById('view-toeic-hub');
+      if (hubEl && hubEl.classList.contains('active')) ToeicHubUI.renderHub(hubEl);
+      const revEl = document.getElementById('view-toeic-review');
+      if (revEl && revEl.classList.contains('active')) ToeicHubUI.renderReview(revEl);
+      const setEl = document.getElementById('view-toeic-settings');
+      if (setEl && setEl.classList.contains('active')) ToeicHubUI.renderSettings(setEl);
+
+      // クラウドからAPIキーを読み込んだ場合など、自動作り置きを再評価
+      if (reason !== 'logout_clear') {
+        ToeicPrefetch.scheduleAutoStock(getGenOptions(), (o, reqOpts) => {
+          const part = reqOpts && reqOpts.part ? reqOpts.part : (ToeicPrefetch.getAutoStockState().currentPart || ToeicStorage.getSettings().selectedPart);
+          return generateForPart(part, o, reqOpts);
+        }, 2500);
+      }
+    });
+
+    updateCloudSyncUI(ToeicCloudSync.getState());
+  }
+
   function init() {
     mountShell();
     wrapExistingShowView();
@@ -1473,6 +1745,11 @@ window.ToeicMain = (() => {
     ToeicVocabLinker.applyMissUnderlineBodyClass();
     ToeicPrefetch.onStatusChange(updatePrefetchBadge);
     refreshTabBadges();
+
+    bindCloudSyncUI();
+    if (window.ToeicCloudSync && typeof ToeicCloudSync.init === 'function') {
+      ToeicCloudSync.init();
+    }
 
     // アプリ起動2.5秒後に、裏側で静かに全Partの作り置きを開始（設定で変更/OFF可）
     ToeicPrefetch.scheduleAutoStock(getGenOptions(), (o, reqOpts) => {

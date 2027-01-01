@@ -654,6 +654,14 @@ window.ToeicPrefetch = (() => {
     }, typeof delayMs === 'number' ? delayMs : 2200);
   }
 
+  function reloadFromStorage() {
+    stopAutoStock();
+    inflight.clear();
+    pool = ToeicStorage.getPrefetchPool();
+    autoMessage = '';
+    notify();
+  }
+
   return {
     makeKey,
     getStockCount,
@@ -663,6 +671,7 @@ window.ToeicPrefetch = (() => {
     warm,
     take,
     clear,
+    reloadFromStorage,
     setActiveSessionPart,
     startAutoStock,
     stopAutoStock,

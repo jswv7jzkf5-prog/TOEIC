@@ -9,6 +9,7 @@
   <meta name="format-detection" content="telephone=no">
   <meta name="theme-color" content="#ffffff" id="meta-theme-color">
   <title>TOEIC単語＆Part 2〜7 統合アプリ</title>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -19,7 +20,13 @@
         <span>TOEIC単語</span>
         <span class="header-badge" id="header-word-count">0語</span>
       </div>
-      <button type="button" class="icon-btn" id="btn-theme-toggle" aria-label="テーマ切替"></button>
+      <div class="header-actions">
+        <button type="button" class="cloud-header-btn" id="btn-cloud-header" aria-label="クラウド同期・アカウント管理">
+          <span class="cloud-dot" id="cloud-header-dot"></span>
+          <span id="cloud-header-label">同期OFF</span>
+        </button>
+        <button type="button" class="icon-btn" id="btn-theme-toggle" aria-label="テーマ切替"></button>
+      </div>
     </header>
 
     <!-- ==================== ホーム画面 ==================== -->
@@ -898,6 +905,33 @@
       <div class="modal-actions">
         <button type="button" class="btn-primary" id="btn-run-csv-import">インポート実行</button>
         <button type="button" class="btn-secondary" data-close-modal="modal-csv-import">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- クラウド同期・アカウント管理モーダル -->
+  <div class="modal-backdrop" id="modal-cloud-sync">
+    <div class="modal-dialog">
+      <div class="cloud-modal-head">
+        <h2 class="modal-title" style="margin:0;">クラウド自動同期（Firebase）</h2>
+        <button type="button" class="icon-btn" data-close-modal="modal-cloud-sync" aria-label="閉じる" style="width:32px;height:32px;">✕</button>
+      </div>
+      <div id="cloud-sync-modal-body" style="margin-top:10px;"></div>
+    </div>
+  </div>
+
+  <!-- クラウド同期 初回データ選択モーダル -->
+  <div class="modal-backdrop" id="modal-cloud-conflict">
+    <div class="modal-dialog">
+      <h2 class="modal-title">どちらのデータを優先する？</h2>
+      <p style="font-size:12.5px;color:var(--text-sub);margin:0 0 10px;line-height:1.55;">
+        この端末とログインしたGoogleアカウントのクラウドの両方に学習データがあるよ。どちらを残すか選んでね。
+      </p>
+      <div id="cloud-conflict-summary"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn-primary" id="btn-conflict-use-cloud">クラウドのデータを読み込む（おすすめ）</button>
+        <button type="button" class="btn-secondary" id="btn-conflict-use-local">この端末のデータでクラウドを上書き</button>
+        <button type="button" class="btn-secondary" id="btn-conflict-cancel">キャンセル（ログアウト）</button>
       </div>
     </div>
   </div>
