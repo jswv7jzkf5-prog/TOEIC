@@ -49,17 +49,57 @@ function sortWordsForQuiz(pool) {
 
 function buildChoices(targetWord) {
   const chosen = [targetWord];
+  const confusableIds = new Set();
   const allOthers = words.filter(w => w.id !== targetWord.id);
-  const shuffled = allOthers.slice();
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+
+  const shuffleArr = (arr) => {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  // 引っかけ強化モード（デフォルト有効・トグルなし）：スペル類似語候補があれば80%の確率で1〜2個優先投入
+  const confCandidates = (typeof getConfusablesForWord === 'function')
+    ? getConfusablesForWord(targetWord, 3)
+    : [];
+  const derivIds = new Set(
+    (typeof getDerivativesForWord === 'function' ? getDerivativesForWord(targetWord) : []).map(d => d.id)
+  );
+
+  if (confCandidates.length > 0 && Math.random() < 0.8) {
+    const shuffledConf = shuffleArr(confCandidates);
+    const desiredTrapCount = shuffledConf.length >= 2 ? (Math.random() < 0.5 ? 1 : 2) : 1;
+    for (let i = 0; i < shuffledConf.length && confusableIds.size < desiredTrapCount && chosen.length < 4; i++) {
+      const cand = shuffledConf[i];
+      if (!cand || cand.id === targetWord.id) continue;
+      if (chosen.some(c => c.id === cand.id)) continue;
+      if (chosen.some(c => isSynonymPair(c, cand))) continue;
+      chosen.push(cand);
+      confusableIds.add(cand.id);
+    }
   }
 
+  const shuffled = shuffleArr(allOthers);
+
+  // 残り枠は類義語と派生語を除外して埋める
   for (let i = 0; i < shuffled.length && chosen.length < 4; i++) {
     const cand = shuffled[i];
+    if (chosen.some(c => c.id === cand.id)) continue;
+    if (derivIds.has(cand.id)) continue;
     if (!chosen.some(c => isSynonymPair(c, cand))) chosen.push(cand);
   }
+  // 足りない場合：派生語除外を緩和（類義語のみ除外）
+  if (chosen.length < 4) {
+    for (let i = 0; i < shuffled.length && chosen.length < 4; i++) {
+      const cand = shuffled[i];
+      if (chosen.some(c => c.id === cand.id)) continue;
+      if (!chosen.some(c => isSynonymPair(c, cand))) chosen.push(cand);
+    }
+  }
+  // それでも足りない場合：ID重複のみ回避
   if (chosen.length < 4) {
     for (let i = 0; i < shuffled.length && chosen.length < 4; i++) {
       const cand = shuffled[i];
@@ -67,11 +107,130 @@ function buildChoices(targetWord) {
     }
   }
 
-  for (let i = chosen.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [chosen[i], chosen[j]] = [chosen[j], chosen[i]];
+  const finalChoices = shuffleArr(chosen);
+  finalChoices._confusableIds = confusableIds;
+  return finalChoices;
+}
+
+/* =========================================================
+   10-B. 問題画面 時間制限バー（requestAnimationFrame 制御）
+   ========================================================= */
+let quizTimerRaf = null;
+let quizTimerState = null;
+
+function stopQuizTimer() {
+  if (quizTimerRaf !== null) {
+    cancelAnimationFrame(quizTimerRaf);
+    quizTimerRaf = null;
   }
-  return chosen;
+  if (quizTimerState) {
+    quizTimerState.active = false;
+  }
+}
+
+function updateQuizTimerBarUI(ratio, remainMs, isExpired, isWaitingAudio) {
+  const wrap = document.getElementById('quiz-timer-wrap');
+  const fill = document.getElementById('quiz-timer-fill');
+  const secEl = document.getElementById('quiz-timer-sec');
+  if (!wrap || !fill) return;
+
+  const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
+  fill.style.transform = `scaleX(${clamped})`;
+
+  fill.classList.remove('is-safe', 'is-warn', 'is-danger');
+  if (isExpired || clamped < 0.25) {
+    fill.classList.add('is-danger');
+  } else if (clamped < 0.5) {
+    fill.classList.add('is-warn');
+  } else {
+    fill.classList.add('is-safe');
+  }
+  wrap.classList.toggle('is-expired', !!isExpired);
+  wrap.classList.toggle('is-waiting', !!isWaitingAudio);
+
+  if (secEl) {
+    if (isWaitingAudio) {
+      secEl.textContent = '再生中';
+    } else {
+      secEl.textContent = `${(Math.max(0, remainMs) / 1000).toFixed(1)}s`;
+    }
+  }
+}
+
+function startQuizTimerCountdown() {
+  if (!quiz || quiz.answered || quiz.currentDirection === 'writing') return;
+  stopQuizTimer();
+
+  const limitMs = getInstantThresholdMs();
+  quiz.questionShownAt = Date.now();
+  quiz.timerExpired = false;
+
+  const startPerf = performance.now();
+  quizTimerState = {
+    startPerf,
+    limitMs,
+    active: true,
+    expired: false
+  };
+  updateQuizTimerBarUI(1, limitMs, false, false);
+
+  const tick = (nowPerf) => {
+    if (!quizTimerState || !quizTimerState.active || !quiz || quiz.answered) {
+      quizTimerRaf = null;
+      return;
+    }
+    const elapsed = Math.max(0, nowPerf - quizTimerState.startPerf);
+    const remain = Math.max(0, quizTimerState.limitMs - elapsed);
+    const ratio = quizTimerState.limitMs > 0 ? remain / quizTimerState.limitMs : 0;
+
+    if (remain <= 0) {
+      quizTimerState.active = false;
+      quizTimerState.expired = true;
+      quiz.timerExpired = true;
+      updateQuizTimerBarUI(0, 0, true, false);
+      quizTimerRaf = null;
+      return;
+    }
+
+    updateQuizTimerBarUI(ratio, remain, false, false);
+    quizTimerRaf = requestAnimationFrame(tick);
+  };
+
+  quizTimerRaf = requestAnimationFrame(tick);
+}
+
+function resetQuizTimerForQuestion(dir) {
+  stopQuizTimer();
+  const wrap = document.getElementById('quiz-timer-wrap');
+  if (!wrap) return;
+
+  if (dir === 'writing') {
+    wrap.classList.add('hidden');
+    quizTimerState = null;
+    if (quiz) quiz.timerExpired = false;
+    return;
+  }
+
+  wrap.classList.remove('hidden');
+  const limitMs = getInstantThresholdMs();
+  if (quiz) quiz.timerExpired = false;
+
+  if (dir === 'listening') {
+    quizTimerState = { startPerf: 0, limitMs, active: false, expired: false };
+    updateQuizTimerBarUI(1, limitMs, false, true);
+  } else {
+    startQuizTimerCountdown();
+  }
+}
+
+function freezeQuizTimerOnAnswer() {
+  if (quizTimerRaf !== null) {
+    cancelAnimationFrame(quizTimerRaf);
+    quizTimerRaf = null;
+  }
+  if (quizTimerState) {
+    quizTimerState.active = false;
+  }
 }
 
 /* =========================================================
@@ -139,6 +298,9 @@ function startQuiz(customPool, customLabel, isReviewRun) {
     lastChoiceId: null,
     lastStatus: null,
     currentChoices: [],
+    currentConfusableIds: new Set(),
+    timerExpired: false,
+    resultHiddenMeaningIds: new Set(),
     currentDirection: 'en2ja',
     quizType: settings.quizType,
     isReviewMode: (typeof isReviewRun === 'boolean') ? isReviewRun : (settings.mode === 'level' && settings.levelKey === 'review'),
@@ -188,6 +350,9 @@ function resumeQuizSession() {
     lastChoiceId: null,
     lastStatus: null,
     currentChoices: [],
+    currentConfusableIds: new Set(),
+    timerExpired: false,
+    resultHiddenMeaningIds: new Set(),
     currentDirection: 'en2ja',
     quizType: savedSession.quizType || settings.quizType,
     isReviewMode: !!savedSession.isReviewMode,
@@ -319,7 +484,10 @@ function renderQuestion() {
   quiz.lastWritingInput = '';
   quiz.undoSnapshot = null;
   quiz.memoryHidden = !!settings.memoryMode;
-  quiz.currentChoices = (quiz.quizType === 'writing') ? [] : buildChoices(w);
+  const builtChoices = (quiz.quizType === 'writing') ? [] : buildChoices(w);
+  quiz.currentChoices = builtChoices;
+  quiz.currentConfusableIds = (builtChoices && builtChoices._confusableIds) ? builtChoices._confusableIds : new Set();
+  quiz.timerExpired = false;
 
   let dir = quiz.quizType;
   if (dir === 'random') dir = Math.random() < 0.5 ? 'en2ja' : 'ja2en';
@@ -461,9 +629,16 @@ function renderQuestion() {
 
   updateMemoryUI();
   persistQuizSession();
+  resetQuizTimerForQuestion(dir);
 
   if (dir === 'listening') {
-    speakEnglish(w.word, true);
+    const qIdx = quiz.index;
+    const qId = w.id;
+    speakEnglish(w.word, true, () => {
+      if (quiz && !quiz.answered && quiz.index === qIdx && quiz.questions[qIdx] && quiz.questions[qIdx].id === qId && quiz.currentDirection === 'listening') {
+        startQuizTimerCountdown();
+      }
+    });
   } else if (settings.autoSpeak && dir === 'en2ja') {
     speakEnglish(w.word, false);
   }
@@ -471,6 +646,7 @@ function renderQuestion() {
 
 function handleAnswer(choiceId, isPass, writingInput) {
   if (!quiz || quiz.answered) return;
+  freezeQuizTimerOnAnswer();
   ensureAudioContext();
 
   const target = quiz.questions[quiz.index];
@@ -482,7 +658,11 @@ function handleAnswer(choiceId, isPass, writingInput) {
       : (choiceId === target.id ? 'correct' : 'wrong'));
   const isCorrect = (status === 'correct');
   const rawResponseMs = quiz.questionShownAt ? Math.min(60000, Math.max(0, Date.now() - quiz.questionShownAt)) : null;
-  const responseMs = isWriting ? null : rawResponseMs;
+  let responseMs = isWriting ? null : rawResponseMs;
+  if (!isWriting && quiz.timerExpired) {
+    const minSlowMs = getInstantThresholdMs() + 100;
+    responseMs = typeof responseMs === 'number' ? Math.max(responseMs, minSlowMs) : minSlowMs;
+  }
   const isSlowAnswer = !isWriting && isCorrect && typeof responseMs === 'number' && responseMs > getInstantThresholdMs();
 
   // 取り消し（巻き戻し）用スナップショットを保存
@@ -765,6 +945,16 @@ function undoLastAnswer() {
 
   updateMemoryUI();
   persistQuizSession();
+  resetQuizTimerForQuestion(quiz.currentDirection);
+  if (quiz.currentDirection === 'listening') {
+    const qIdx = quiz.index;
+    const qId = curWord.id;
+    speakEnglish(curWord.word, false, () => {
+      if (quiz && !quiz.answered && quiz.index === qIdx && quiz.questions[qIdx] && quiz.questions[qIdx].id === qId && quiz.currentDirection === 'listening') {
+        startQuizTimerCountdown();
+      }
+    });
+  }
   showToast('直前の回答を取り消しました');
 }
 
@@ -844,14 +1034,19 @@ function showFeedback(target, status) {
   if (choicesSec) choicesSec.classList.toggle('hidden', isWritingFb);
 
   if (choicesList && !isWritingFb) {
+    const trapSet = quiz.currentConfusableIds || new Set();
     choicesList.innerHTML = quiz.currentChoices.map(c => {
       const isTarget = c.id === target.id;
-      return `<div class="choice-review-item${isTarget ? ' target' : ''}" data-speak="${escapeHtml(c.word)}">
-        <div>
-          <div class="cr-word">${isTarget ? '○ ' : ''}<span class="vocab-id">No.${c.id}</span>${escapeHtml(c.word)}${renderPhoneticInlineHtml(c)}<span class="cr-pos">${escapeHtml(c.pos)}</span></div>
+      const isTrap = !isTarget && trapSet.has(c.id);
+      const trapTag = isTrap
+        ? `<span class="trap-choice-badge" title="スペルが似た引っかけ選択肢">≠ スペル注意</span>`
+        : '';
+      return `<div class="choice-review-item${isTarget ? ' target' : ''}${isTrap ? ' is-confusable-trap' : ''}" data-speak="${escapeHtml(c.word)}">
+        <div style="min-width:0;flex:1;">
+          <div class="cr-word">${isTarget ? '○ ' : ''}<span class="vocab-id">No.${c.id}</span>${escapeHtml(c.word)}${renderPhoneticInlineHtml(c)}<span class="cr-pos">${escapeHtml(c.pos)}</span>${trapTag}</div>
           <div class="cr-meaning">${escapeHtml(c.meaning)}</div>
         </div>
-        <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(c.word)}" aria-label="発音" style="width:32px;height:32px;">
+        <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(c.word)}" aria-label="発音" style="width:32px;height:32px;flex-shrink:0;">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
         </button>
       </div>`;
@@ -888,34 +1083,49 @@ function renderFeedbackSynonyms(target) {
   const title = document.getElementById('feedback-syn-title');
   const list = document.getElementById('feedback-syn-list');
   const moreBtn = document.getElementById('btn-feedback-syn-more');
-  if (!sec || !list || !moreBtn) return;
+  const relSec = document.getElementById('feedback-rel-section');
 
-  const syns = getSynonymsForWord(target);
-  if (syns.length === 0) {
-    sec.classList.add('hidden');
-    return;
+  if (sec && list && moreBtn) {
+    const syns = getSynonymsForWord(target);
+    if (syns.length === 0) {
+      sec.classList.add('hidden');
+    } else {
+      sec.classList.remove('hidden');
+      if (title) title.textContent = `≒ 類義語（${syns.length}件）`;
+
+      const visible = (syns.length >= 6 && !quiz.synExpanded) ? syns.slice(0, 5) : syns;
+      list.innerHTML = visible.map(sw => `
+        <div class="syn-item" data-rel-word-id="${sw.id}" data-rel-ctx="feedback">
+          <div style="min-width:0;flex:1;">
+            <div class="cr-word"><span class="vocab-id">No.${sw.id}</span>${escapeHtml(sw.word)}${renderPhoneticInlineHtml(sw)}<span class="cr-pos">${escapeHtml(sw.pos)}</span></div>
+            <div class="cr-meaning">${escapeHtml(sw.meaning)}</div>
+          </div>
+          <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(sw.word)}" aria-label="発音" style="width:30px;height:30px;flex-shrink:0;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          </button>
+        </div>
+      `).join('');
+
+      if (syns.length >= 6) {
+        moreBtn.classList.remove('hidden');
+        moreBtn.textContent = quiz.synExpanded ? '折りたたむ' : `すべて表示（全${syns.length}件）`;
+      } else {
+        moreBtn.classList.add('hidden');
+      }
+    }
   }
-  sec.classList.remove('hidden');
-  if (title) title.textContent = `類似語（${syns.length}件）`;
 
-  const visible = (syns.length >= 6 && !quiz.synExpanded) ? syns.slice(0, 5) : syns;
-  list.innerHTML = visible.map(sw => `
-    <div class="syn-item">
-      <div>
-        <div class="cr-word"><span class="vocab-id">No.${sw.id}</span>${escapeHtml(sw.word)}${renderPhoneticInlineHtml(sw)}<span class="cr-pos">${escapeHtml(sw.pos)}</span></div>
-        <div class="cr-meaning">${escapeHtml(sw.meaning)}</div>
-      </div>
-      <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(sw.word)}" aria-label="発音" style="width:30px;height:30px;">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-      </button>
-    </div>
-  `).join('');
-
-  if (syns.length >= 6) {
-    moreBtn.classList.remove('hidden');
-    moreBtn.textContent = quiz.synExpanded ? '折りたたむ' : `すべて表示（全${syns.length}件）`;
-  } else {
-    moreBtn.classList.add('hidden');
+  if (relSec) {
+    const relHtml = (typeof renderWordRelationPanelsHtml === 'function')
+      ? renderWordRelationPanelsHtml(target, { includeSynonyms: false, context: 'feedback' })
+      : '';
+    if (relHtml) {
+      relSec.innerHTML = relHtml;
+      relSec.classList.remove('hidden');
+    } else {
+      relSec.innerHTML = '';
+      relSec.classList.add('hidden');
+    }
   }
 }
 
@@ -926,6 +1136,7 @@ function goPrevQuestion() {
   }
   clearTimeout(smartTimer);
   smartTimer = null;
+  stopQuizTimer();
 
   // 今の問題をすでに回答済みなら、まず今の問題の記録も巻き戻す
   if (quiz.answered && quiz.undoSnapshot) {
@@ -1020,18 +1231,21 @@ function renderResultItems() {
     const isRev = reviewIds.includes(w.id);
     const isBm = bookmarkedIds.includes(w.id);
     const isMas = masteredIds.includes(w.id);
+    const isMasked = !!(quiz.resultHiddenMeaningIds && quiz.resultHiddenMeaningIds.has(w.id));
 
     return `<div class="result-item-card ${cls}" id="result-item-${w.id}">
       <div class="result-item-top">
-        <div class="result-item-main" data-jump-vocab="${w.id}" role="button" tabindex="0" aria-label="${escapeHtml(w.word)}を単語帳で見る">
+        <div class="result-item-main" data-toggle-res-meaning="${w.id}" role="button" tabindex="0" aria-pressed="${isMasked ? 'true' : 'false'}" aria-label="${escapeHtml(w.word)}の日本語訳の表示を切替">
           <div class="cr-word">
             <span class="res-symbol ${cls}">${symbol}</span>
             <span class="res-word-text ${cls}">${escapeHtml(w.word)}</span>${renderPhoneticInlineHtml(w)}
             <span class="cr-pos">${escapeHtml(w.pos)}</span>
             <span class="res-status-badge ${cls}">${badgeText}</span>
           </div>
-          <div class="cr-meaning">${escapeHtml(w.meaning)}（累計 ${formatStatShort(w.id)}）</div>
-          <div class="res-jump-hint">単語帳の No.${w.id} へ飛ぶ →</div>
+          <div class="res-meaning-box${isMasked ? ' is-masked' : ''}" data-res-meaning-box="${w.id}">
+            <span class="res-meaning-text">${escapeHtml(w.meaning)}<span class="res-meaning-stat">（累計 ${formatStatShort(w.id)}）</span></span>
+            <span class="res-meaning-mask-label" aria-hidden="true">タップで日本語訳を表示</span>
+          </div>
         </div>
         <button type="button" class="icon-btn" data-speak-btn="${escapeHtml(w.word)}" aria-label="発音" style="width:32px;height:32px;flex-shrink:0;">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
@@ -1041,6 +1255,7 @@ function renderResultItems() {
         <button type="button" class="btn-sm${isRev ? ' active-flag' : ''}" data-res-flag="review" data-id="${w.id}">${isRev ? '✓ 復習中' : 'あやふや'}</button>
         <button type="button" class="btn-sm${isBm ? ' active-flag' : ''}" data-res-flag="bookmark" data-id="${w.id}">${isBm ? '★ 登録済' : '☆ ★'}</button>
         <button type="button" class="btn-sm${isMas ? ' active-flag' : ''}" data-res-flag="mastered" data-id="${w.id}">${isMas ? '✓ 覚えた' : '覚えた'}</button>
+        <button type="button" class="btn-sm res-jump-btn" data-jump-vocab="${w.id}" aria-label="${escapeHtml(w.word)}を単語帳で見る">単語帳 No.${w.id} →</button>
       </div>
     </div>`;
   };
@@ -1053,11 +1268,15 @@ function renderResultItems() {
     bodyHtml += arr.map(x => renderCard(x.item, g.key, g.cls)).join('');
   });
 
-  listEl.innerHTML = summaryHtml + bodyHtml;
+  const tapHintHtml = '<div class="result-tap-hint">単語タップで日本語訳を隠す／再表示</div>';
+  listEl.innerHTML = summaryHtml + tapHintHtml + bodyHtml;
 }
 
 function finishQuiz() {
   if (!quiz) return;
+  stopQuizTimer();
+  if (!quiz.resultHiddenMeaningIds) quiz.resultHiddenMeaningIds = new Set();
+  else quiz.resultHiddenMeaningIds.clear();
   const durationSec = Math.max(1, quiz.elapsedBaseSec + Math.round((Date.now() - quiz.sessionStartedAt) / 1000));
   const total = quiz.questions.length;
   const rate = Math.round((quiz.correctCount / total) * 100);

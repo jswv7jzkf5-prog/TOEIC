@@ -345,6 +345,14 @@
         </div>
       </div>
 
+      <!-- 時間制限バー -->
+      <div class="quiz-timer-wrap hidden" id="quiz-timer-wrap" aria-label="残り時間">
+        <div class="quiz-timer-track">
+          <div class="quiz-timer-fill is-safe" id="quiz-timer-fill"></div>
+        </div>
+        <span class="quiz-timer-sec" id="quiz-timer-sec">3.0s</span>
+      </div>
+
       <!-- 問題カード -->
       <section class="quiz-card">
         <div class="quiz-badges">
@@ -455,10 +463,12 @@
           </div>
 
           <div id="feedback-syn-section" class="hidden">
-            <div class="section-label" id="feedback-syn-title">類似語</div>
+            <div class="section-label" id="feedback-syn-title">≒ 類義語</div>
             <div class="syn-list" id="feedback-syn-list"></div>
             <button type="button" class="syn-more-btn hidden" id="btn-feedback-syn-more"></button>
           </div>
+
+          <div id="feedback-rel-section" class="hidden"></div>
         </div>
 
         <button type="button" class="btn-primary" id="btn-quiz-next">次の問題へ</button>

@@ -25,7 +25,10 @@ window.ToeicExplainUI = (() => {
         : '';
       const headHtml = g.header
         ? `<div class="toeic-sum-group-head">
-            <span style="min-width:0;flex:1;">${esc(g.header)}${g.qJa ? `<span style="display:block;font-size:11px;font-weight:600;color:var(--text-sub);margin-top:2px;">${esc(g.qJa)}</span>` : ''}</span>
+            <span style="min-width:0;flex:1;">
+              <span class="toeic-sum-qen">${ToeicVocabLinker.linkifyText(g.header)}</span>
+              ${g.qJa ? `<span class="toeic-sum-qja">${esc(g.qJa)}</span>` : ''}
+            </span>
             ${headBadge}
           </div>`
         : '';
@@ -60,24 +63,51 @@ window.ToeicExplainUI = (() => {
     }).join('');
   }
 
-  function renderTranslationHtml(translationLines, translationJa, englishFullText, showBilingual) {
-    if (Array.isArray(translationLines) && translationLines.length) {
-      return translationLines.map(line => `
-        <div class="toeic-trans-pair">
-          ${showBilingual && line.textEn ? `<div class="toeic-trans-en-sub">${line.speaker ? `<span class="toeic-trans-spk">${esc(line.speaker)}:</span>` : ''}${ToeicVocabLinker.linkifyText(line.textEn)}</div>` : ''}
-          <div>${line.speaker ? `<span class="toeic-trans-spk">${esc(line.speaker)}:</span>` : ''}${esc(line.textJa || '')}</div>
-        </div>
-      `).join('');
+  function buildFallbackBilingualLines(englishFullText, translationJa) {
+    const enRaw = String(englishFullText || '').trim();
+    const jaRaw = String(translationJa || '').trim();
+    if (!enRaw || !jaRaw) return null;
+    const enParas = enRaw.split(/\n+/).map(s => s.trim()).filter(Boolean);
+    const jaParas = jaRaw.split(/\n+/).map(s => s.trim()).filter(Boolean);
+    if (enParas.length > 1 && enParas.length === jaParas.length) {
+      return enParas.map((textEn, idx) => ({ textEn, textJa: jaParas[idx] }));
+    }
+    return null;
+  }
+
+  function renderTranslationHtml(translationLines, translationJa, englishFullText, showBilingual, evidencePhrases) {
+    const validLines = (Array.isArray(translationLines) && translationLines.length)
+      ? translationLines.filter(l => l && (l.textEn || l.textJa))
+      : buildFallbackBilingualLines(englishFullText, translationJa);
+
+    if (validLines && validLines.length) {
+      return validLines.map(line => {
+        const evCls = line.isEvidence ? ' is-evidence' : '';
+        const spkHtml = line.speaker ? `<span class="toeic-trans-spk">${esc(line.speaker)}</span>` : '';
+        if (showBilingual && line.textEn) {
+          return `
+            <div class="toeic-trans-pair${evCls}">
+              <div class="toeic-trans-en-line">${spkHtml}${ToeicVocabLinker.linkifyText(line.textEn, evidencePhrases)}</div>
+              ${line.textJa ? `<div class="toeic-trans-ja-line">${esc(line.textJa)}</div>` : ''}
+            </div>
+          `;
+        }
+        return `
+          <div class="toeic-trans-pair${evCls}">
+            <div class="toeic-trans-ja-only">${spkHtml}${esc(line.textJa || '')}</div>
+          </div>
+        `;
+      }).join('');
     }
     if (showBilingual && englishFullText) {
       return `
         <div class="toeic-trans-pair">
-          <div class="toeic-trans-en-sub">${ToeicVocabLinker.linkifyText(englishFullText)}</div>
+          <div class="toeic-trans-en-line">${ToeicVocabLinker.linkifyText(englishFullText, evidencePhrases)}</div>
+          ${translationJa ? `<div class="toeic-trans-ja-line">${esc(translationJa)}</div>` : ''}
         </div>
-        <div class="toeic-trans-pair">${esc(translationJa || '')}</div>
       `;
     }
-    return esc(translationJa || '');
+    return `<div class="toeic-trans-ja-only">${esc(translationJa || '')}</div>`;
   }
 
   function getDiffLabel(band) {
@@ -98,6 +128,7 @@ window.ToeicExplainUI = (() => {
       translationLines,
       translationJa,
       englishFullText,
+      evidencePhrases,
       rationaleJa,
       distractors,
       svocNote,
@@ -112,7 +143,7 @@ window.ToeicExplainUI = (() => {
 
     const chatHistory = [];
     const uid = 'exp_' + Math.random().toString(36).slice(2, 8);
-    let showBilingual = false;
+    let showBilingual = true;
     let pinnedNow = !!isPinned;
 
     const statusCls = allCorrect ? 'is-correct' : (correctCount > 0 ? 'is-partial' : 'is-wrong');
@@ -167,10 +198,10 @@ window.ToeicExplainUI = (() => {
         ${(translationJa || (Array.isArray(translationLines) && translationLines.length)) ? `
           <div class="toeic-explain-sec">
             <div class="toeic-explain-h">
-              <span class="toeic-explain-h-left"><span class="toeic-sec-num">2</span>${esc(translationTitle || '全文翻訳')}</span>
-              ${hasBilingual ? `<button type="button" class="toeic-mini-play" id="${uid}-bilingual">英文も並べる</button>` : ''}
+              <span class="toeic-explain-h-left"><span class="toeic-sec-num">2</span>${esc(translationTitle || '対訳・全文翻訳')}</span>
+              ${hasBilingual ? `<button type="button" class="toeic-mini-play" id="${uid}-bilingual">和訳だけにする</button>` : ''}
             </div>
-            <div class="toeic-trans-box" id="${uid}-trans-box">${renderTranslationHtml(translationLines, translationJa, englishFullText, false)}</div>
+            <div class="toeic-trans-box" id="${uid}-trans-box">${renderTranslationHtml(translationLines, translationJa, englishFullText, showBilingual, evidencePhrases)}</div>
           </div>
         ` : ''}
 
@@ -254,8 +285,8 @@ window.ToeicExplainUI = (() => {
     if (biBtn && transBox) {
       biBtn.addEventListener('click', () => {
         showBilingual = !showBilingual;
-        biBtn.textContent = showBilingual ? '和訳だけに戻す' : '英文も並べる';
-        transBox.innerHTML = renderTranslationHtml(translationLines, translationJa, englishFullText, showBilingual);
+        biBtn.textContent = showBilingual ? '和訳だけにする' : '対訳に戻す';
+        transBox.innerHTML = renderTranslationHtml(translationLines, translationJa, englishFullText, showBilingual, evidencePhrases);
       });
     }
 

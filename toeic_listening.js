@@ -175,7 +175,7 @@ Return strictly this JSON schema:
             isUserPick: c.letter === picked
           }))
         }],
-        translationTitle: '設問・選択肢の全文翻訳',
+        translationTitle: '設問・選択肢の対訳',
         translationLines: transLines,
         translationJa: transLines.map(l => `${l.speaker}: ${l.textJa}`).join('\n'),
         rationaleJa: `【${data.trapType || 'Part 2 応答'}】\n${data.rationaleJa || ''}`,
@@ -484,10 +484,11 @@ Return strictly this JSON schema:
         };
       });
 
-      const transLines = turns.map(t => ({
+      const transLines = turns.map((t, i) => ({
         speaker: t.speaker || (t.gender === 'female' ? 'Woman' : 'Man'),
         textEn: t.textEn || '',
-        textJa: t.textJa || ''
+        textJa: t.textJa || '',
+        isEvidence: evidenceSet.has(i)
       }));
 
       ToeicExplainUI.render({
@@ -498,7 +499,7 @@ Return strictly this JSON schema:
         actualScoreBand: data._actualScoreBand || data._scoreBand,
         isMixMode: data._requestedMode === 'real_mix',
         choiceGroups,
-        translationTitle: '会話の全文翻訳',
+        translationTitle: '会話スクリプト対訳',
         translationLines: transLines,
         translationJa: transLines.map(l => `${l.speaker}: ${l.textJa}`).join('\n'),
         rationaleJa: qs.map((q, i) => `Q${i + 1}（正解:${q.answer}）: ${q.rationaleJa || ''}`).join('\n'),
@@ -772,7 +773,8 @@ Return strictly this JSON schema:
       const transLines = sents.map((s, i) => ({
         speaker: `文${i + 1}`,
         textEn: s.textEn || '',
-        textJa: s.textJa || ''
+        textJa: s.textJa || '',
+        isEvidence: evidenceSet.has(i)
       }));
 
       ToeicExplainUI.render({
@@ -783,7 +785,7 @@ Return strictly this JSON schema:
         actualScoreBand: data._actualScoreBand || data._scoreBand,
         isMixMode: data._requestedMode === 'real_mix',
         choiceGroups,
-        translationTitle: '説明文の全文翻訳',
+        translationTitle: '説明文スクリプト対訳',
         translationLines: transLines,
         translationJa: sents.map(s => s.textJa || '').join('\n'),
         rationaleJa: qs.map((q, i) => `Q${i + 1}（正解:${q.answer}）: ${q.rationaleJa || ''}`).join('\n'),

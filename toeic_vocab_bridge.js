@@ -371,6 +371,9 @@ window.ToeicVocabModal = (() => {
     const isBm = (typeof bookmarkedIds !== 'undefined') && bookmarkedIds.includes(wordObj.id);
     const ipaText = (typeof getWordPhonetic === 'function') ? getWordPhonetic(wordObj) : (wordObj.phonetic || '');
     const etyHtml = (typeof renderEtymologyDetailHtml === 'function') ? renderEtymologyDetailHtml(wordObj) : '';
+    const relHtml = (typeof renderWordRelationPanelsHtml === 'function')
+      ? renderWordRelationPanelsHtml(wordObj, { includeSynonyms: true, context: 'modal' })
+      : '';
 
     body.innerHTML = `
       <div class="toeic-vocab-head">
@@ -396,7 +399,8 @@ window.ToeicVocabModal = (() => {
         </div>
       ` : ''}
 
-      ${etyHtml ? `<div style="margin-bottom:12px;">${etyHtml}</div>` : ''}
+      ${etyHtml ? `<div style="margin-bottom:10px;">${etyHtml}</div>` : ''}
+      ${relHtml ? `<div style="margin-bottom:12px;">${relHtml}</div>` : ''}
 
       <div class="modal-actions" style="display:flex;flex-direction:column;gap:8px;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
@@ -437,7 +441,31 @@ window.ToeicVocabModal = (() => {
 
     body.querySelector('#tvm-jump-vocab').addEventListener('click', () => {
       close();
-      if (window.ToeicMain && typeof ToeicMain.jumpToVocabWord === 'function') {
+      const playView = document.getElementById('view-toeic-play');
+      const inPart27 = !!(playView && playView.classList.contains('active'));
+      if (inPart27 && window.ToeicMain && typeof ToeicMain.jumpToVocabWord === 'function') {
+        ToeicMain.jumpToVocabWord(wordObj.id);
+      } else if (typeof vocabState !== 'undefined' && typeof getVocabFilteredList === 'function' && typeof renderVocab === 'function' && typeof showView === 'function') {
+        if (typeof stopQuizTimer === 'function') stopQuizTimer();
+        const targetLevel = Math.max(0, Math.floor((wordObj.id - 1) / 100));
+        vocabState.search = '';
+        vocabState.pos = 'all';
+        vocabState.flag = 'all';
+        vocabState.sort = 'id-asc';
+        vocabState.level = String(targetLevel);
+        const { filtered } = getVocabFilteredList();
+        const idx = filtered.findIndex(w => w.id === wordObj.id);
+        vocabState.limit = Math.max(100, idx >= 0 ? idx + 10 : 100);
+        renderVocab();
+        showView('view-vocab', true);
+        setTimeout(() => {
+          const card = document.getElementById(`vocab-card-${wordObj.id}`);
+          if (card) {
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (typeof pulseHighlightElement === 'function') pulseHighlightElement(card);
+          }
+        }, 60);
+      } else if (window.ToeicMain && typeof ToeicMain.jumpToVocabWord === 'function') {
         ToeicMain.jumpToVocabWord(wordObj.id);
       }
     });

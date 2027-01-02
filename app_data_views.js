@@ -297,6 +297,9 @@ function renderVocab() {
       ? !vocabState.hiddenMeaningIds.has(w.id)
       : vocabState.hiddenMeaningIds.has(w.id);
     const etymologyHtml = renderEtymologyDetailHtml(w);
+    const relPanelsHtml = (typeof renderWordRelationPanelsHtml === 'function')
+      ? renderWordRelationPanelsHtml(w, { includeSynonyms: true, context: 'vocab' })
+      : '';
 
     return `<div class="vocab-card ${catCls}" id="vocab-card-${w.id}">
       <div class="vocab-head">
@@ -320,6 +323,7 @@ function renderVocab() {
       ${etymologyHtml}
       ${noteTxt ? `<div class="vocab-note-pill">✎ ${escapeHtml(noteTxt)}</div>` : ''}
       ${w.example ? `<div class="vocab-ex"><div>${escapeHtml(w.example)}</div><div>${escapeHtml(w.exampleJa)}</div></div>` : ''}
+      ${relPanelsHtml}
       <div class="vocab-foot">
         <div>${statHtml}</div>
         <div style="display:flex;gap:5px;flex-wrap:wrap;">

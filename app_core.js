@@ -349,6 +349,9 @@ function rebuildWordsList() {
     }
   });
   words = Array.from(map.values()).sort((a, b) => a.id - b.id);
+  if (typeof invalidateWordRelationCache === 'function') {
+    invalidateWordRelationCache();
+  }
 }
 
 function initData() {
@@ -402,6 +405,7 @@ window.reloadVocabAppFromStorage = function (opts) {
   if (o.resetActiveSession) {
     clearTimeout(smartTimer);
     smartTimer = null;
+    if (typeof stopQuizTimer === 'function') stopQuizTimer();
     quiz = null;
     fc = null;
     resultJumpReturn = null;
@@ -707,23 +711,56 @@ function pickPreferredUsVoice(voices) {
   return nonUk || voices.find(v => String(v.lang || '').toLowerCase().startsWith('en')) || null;
 }
 
-function speakEnglish(text, notifyUnsupported) {
-  if (!text) return;
+let speakEndFallbackTimer = null;
+let speakInvocationSeq = 0;
+
+function speakEnglish(text, notifyUnsupported, onEnd) {
+  if (speakEndFallbackTimer) {
+    clearTimeout(speakEndFallbackTimer);
+    speakEndFallbackTimer = null;
+  }
+  const seq = ++speakInvocationSeq;
+  let ended = false;
+  const finishEnd = () => {
+    if (ended) return;
+    ended = true;
+    if (speakEndFallbackTimer) {
+      clearTimeout(speakEndFallbackTimer);
+      speakEndFallbackTimer = null;
+    }
+    if (seq === speakInvocationSeq && typeof onEnd === 'function') {
+      onEnd();
+    }
+  };
+
+  if (!text) {
+    finishEnd();
+    return;
+  }
   if (!('speechSynthesis' in window)) {
     if (notifyUnsupported) showToast('このブラウザは音声読み上げに非対応です');
+    finishEnd();
     return;
   }
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'en-US';
-    utter.rate = Number(settings.speechRate) || 1.0;
+    const rate = Number(settings.speechRate) || 1.0;
+    utter.rate = rate;
     const voices = window.speechSynthesis.getVoices();
     const enVoice = pickPreferredUsVoice(voices);
     if (enVoice) utter.voice = enVoice;
+    if (typeof onEnd === 'function') {
+      utter.onend = finishEnd;
+      utter.onerror = finishEnd;
+      const estMs = Math.min(4800, Math.max(1400, Math.round((String(text).length * 145 + 650) / Math.max(0.6, rate))));
+      speakEndFallbackTimer = setTimeout(finishEnd, estMs);
+    }
     window.speechSynthesis.speak(utter);
   } catch (e) {
     if (notifyUnsupported) showToast('音声を再生できませんでした');
+    finishEnd();
   }
 }
 
@@ -3767,4 +3804,626 @@ function renderEtymologyDetailHtml(wordObj) {
     <div class="ety-parts-row">${partsHtml}</div>
     <div class="ety-explain">${escapeHtml(info.explanation)}</div>
   </div>`;
+}
+/* =========================================================
+   6-F. スペル類似語（≠ スペル注意）＆派生語（⑂ 派生語）自動抽出・キャッシュ
+   ========================================================= */
+let wordRelationCache = null;
+
+function invalidateWordRelationCache() {
+  wordRelationCache = null;
+}
+
+const REL_DERIV_SUFFIXES = [
+  'ization', 'isation', 'ational', 'itional', 'ability', 'ibility',
+  'atively', 'itively', 'ically', 'ication', 'fulness', 'lessness',
+  'ation', 'ition', 'ution', 'ative', 'itive', 'atory', 'itory',
+  'ement', 'iness', 'ious', 'eous', 'ical', 'ment', 'ness',
+  'ance', 'ence', 'ancy', 'ency', 'able', 'ible', 'tion', 'sion',
+  'less', 'ship', 'hood', 'ward', 'wise', 'ful', 'ive', 'ous',
+  'ity', 'ist', 'ism', 'ize', 'ise', 'ify', 'ate', 'ant', 'ent',
+  'ary', 'ery', 'ory', 'ure', 'age', 'ual', 'ial', 'ing', 'ish',
+  'ic', 'al', 'ty', 'ly', 'er', 'or', 'ee', 'ed', 'en', 'y'
+];
+
+const REL_VOWELS = new Set(['a', 'e', 'i', 'o', 'u']);
+let irregularFormToBaseMap = null;
+
+function getIrregularFormToBaseMap() {
+  if (irregularFormToBaseMap) return irregularFormToBaseMap;
+  irregularFormToBaseMap = new Map();
+  if (typeof IRREGULAR_FORMS === 'object' && IRREGULAR_FORMS) {
+    Object.keys(IRREGULAR_FORMS).forEach(base => {
+      const b = base.toLowerCase();
+      irregularFormToBaseMap.set(b, b);
+      (IRREGULAR_FORMS[base] || []).forEach(f => {
+        const fl = String(f || '').toLowerCase();
+        if (fl && !irregularFormToBaseMap.has(fl)) irregularFormToBaseMap.set(fl, b);
+      });
+    });
+  }
+  return irregularFormToBaseMap;
+}
+
+function normalizeSingleEnglishWord(raw) {
+  const cleaned = String(raw || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/（[^）]*）/g, ' ')
+    .split('/')[0]
+    .trim()
+    .toLowerCase();
+  if (!cleaned || /[^a-z]/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function canonicalizeUsUkSpelling(w) {
+  let s = String(w || '');
+  if (!s) return '';
+  s = s
+    .replace(/ization$/, 'isation')
+    .replace(/izing$/, 'ising')
+    .replace(/ized$/, 'ised')
+    .replace(/izer$/, 'iser')
+    .replace(/ize$/, 'ise')
+    .replace(/yzing$/, 'ysing')
+    .replace(/yzed$/, 'ysed')
+    .replace(/yze$/, 'yse')
+    .replace(/ence$/, 'ense')
+    .replace(/ogue$/, 'og')
+    .replace(/mme$/, 'm')
+    .replace(/lling$/, 'ling')
+    .replace(/lled$/, 'led')
+    .replace(/ller$/, 'ler')
+    .replace(/llor$/, 'lor');
+  if (s.length >= 5) {
+    s = s
+      .replace(/ourable$/, 'orable')
+      .replace(/ourite$/, 'orite')
+      .replace(/ouring$/, 'oring')
+      .replace(/oured$/, 'ored')
+      .replace(/our$/, 'or');
+    if (/[bcdfghjklmnpqrstvwxz]re$/.test(s)) {
+      s = s.slice(0, -2) + 'er';
+    }
+  }
+  if (s.length >= 6) {
+    s = s.replace(/ae/g, 'e').replace(/oe/g, 'e');
+  }
+  return s;
+}
+
+function isBritishAmericanVariant(a, b) {
+  if (!a || !b || a === b) return false;
+  return canonicalizeUsUkSpelling(a) === canonicalizeUsUkSpelling(b);
+}
+
+function buildRegularInflections(base) {
+  const set = new Set();
+  if (!base || base.length < 3) return set;
+  set.add(base + 's');
+  set.add(base + 'es');
+  set.add(base + 'ed');
+  set.add(base + 'ing');
+  set.add(base + 'er');
+  set.add(base + 'est');
+  if (base.endsWith('e')) {
+    const st = base.slice(0, -1);
+    set.add(base + 'd');
+    set.add(base + 'r');
+    set.add(base + 'st');
+    set.add(st + 'ing');
+  }
+  if (base.endsWith('y')) {
+    const st = base.slice(0, -1);
+    set.add(st + 'ies');
+    set.add(st + 'ied');
+    set.add(st + 'ier');
+    set.add(st + 'iest');
+  }
+  const last = base[base.length - 1];
+  if (/[bcdfghjklmnpqrstvwxz]/.test(last)) {
+    set.add(base + last + 'ed');
+    set.add(base + last + 'ing');
+    set.add(base + last + 'er');
+    set.add(base + last + 'est');
+  }
+  return set;
+}
+
+function isSimpleInflectionPair(a, b, inflMap) {
+  if (!a || !b || a === b) return false;
+  const irr = getIrregularFormToBaseMap();
+  const ba = irr.get(a);
+  const bb = irr.get(b);
+  if (ba && bb && ba === bb) return true;
+  const sa = inflMap.get(a);
+  if (sa && sa.has(b)) return true;
+  const sb = inflMap.get(b);
+  if (sb && sb.has(a)) return true;
+  return false;
+}
+
+function addNormalizedStemForms(targetSet, rawStem) {
+  const st = String(rawStem || '');
+  if (st.length < 4) return;
+  targetSet.add(st);
+  if (st.endsWith('e') && st.length >= 5) {
+    targetSet.add(st.slice(0, -1));
+  }
+  if (st.endsWith('i') && st.length >= 4) {
+    targetSet.add(st.slice(0, -1) + 'y');
+  }
+  if (st.endsWith('y') && st.length >= 4) {
+    targetSet.add(st.slice(0, -1) + 'i');
+  }
+  if (st.length >= 5 && st[st.length - 1] === st[st.length - 2] && /[bcdfghjklmnpqrstvwxz]/.test(st[st.length - 1])) {
+    targetSet.add(st.slice(0, -1));
+  }
+}
+
+function extractDerivationStems(word) {
+  const stems = new Set();
+  if (!word || word.length < 4) return stems;
+
+  // 元の語自身および末尾e/y正規化形を登録
+  addNormalizedStemForms(stems, word);
+
+  // 形態音韻変化の頻出パターンを吸収
+  const morphReplacements = [
+    [/plication$/, 'ply'],
+    [/plicable$/, 'ply'],
+    [/plicative$/, 'ply'],
+    [/fication$/, 'fy'],
+    [/ficatory$/, 'fy'],
+    [/fying$/, 'fy'],
+    [/fied$/, 'fy'],
+    [/ception$/, 'ceiv'],
+    [/ceptive$/, 'ceiv'],
+    [/sumption$/, 'sum'],
+    [/sumptive$/, 'sum'],
+    [/scription$/, 'scrib'],
+    [/scriptive$/, 'scrib'],
+    [/ssion$/, 't'],
+    [/ssion$/, 'ss'],
+    [/sion$/, 'd'],
+    [/sion$/, 's'],
+    [/ability$/, 'abl'],
+    [/ibility$/, 'ibl'],
+    [/bility$/, 'bl'],
+    [/tial$/, 't'],
+    [/cial$/, 'c']
+  ];
+  morphReplacements.forEach(([re, rep]) => {
+    if (re.test(word)) {
+      const cand = word.replace(re, rep);
+      if (cand.length >= 4) addNormalizedStemForms(stems, cand);
+    }
+  });
+
+  // 接尾辞剥離（最大2段階まで反復）
+  let frontier = [word];
+  const visited = new Set([word]);
+  for (let depth = 0; depth < 2; depth++) {
+    const nextFrontier = [];
+    for (let fi = 0; fi < frontier.length; fi++) {
+      const cur = frontier[fi];
+      for (let si = 0; si < REL_DERIV_SUFFIXES.length; si++) {
+        const suf = REL_DERIV_SUFFIXES[si];
+        if (cur.length > suf.length + 3 && cur.endsWith(suf)) {
+          const base = cur.slice(0, -suf.length);
+          if (base.length < 4) continue;
+          addNormalizedStemForms(stems, base);
+          if (suf === 'tion' || suf === 'ation' || suf === 'ition') {
+            if (base.length >= 4) addNormalizedStemForms(stems, base + 't');
+            if (base.endsWith('ic') && base.length >= 6) {
+              addNormalizedStemForms(stems, base.slice(0, -2) + 'y');
+            }
+          }
+          if (!visited.has(base)) {
+            visited.add(base);
+            nextFrontier.push(base);
+          }
+          // 末尾i→yや二重子音解除版も次段へ渡す
+          if (base.endsWith('i')) {
+            const yForm = base.slice(0, -1) + 'y';
+            if (!visited.has(yForm)) { visited.add(yForm); nextFrontier.push(yForm); }
+          }
+          if (base.length >= 5 && base[base.length - 1] === base[base.length - 2]) {
+            const dedup = base.slice(0, -1);
+            if (!visited.has(dedup)) { visited.add(dedup); nextFrontier.push(dedup); }
+          }
+        }
+      }
+    }
+    frontier = nextFrontier;
+    if (!frontier.length) break;
+  }
+
+  return stems;
+}
+
+function damerauLevenshteinBounded(a, b, maxDist) {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > maxDist) return maxDist + 1;
+  if (a === b) return 0;
+
+  const d = new Array(m + 1);
+  for (let i = 0; i <= m; i++) {
+    d[i] = new Int16Array(n + 1);
+    d[i][0] = i;
+  }
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    let rowMin = maxDist + 1;
+    const ai = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const bj = b.charCodeAt(j - 1);
+      const cost = ai === bj ? 0 : 1;
+      let val = d[i - 1][j] + 1;
+      const ins = d[i][j - 1] + 1;
+      const sub = d[i - 1][j - 1] + cost;
+      if (ins < val) val = ins;
+      if (sub < val) val = sub;
+      if (i > 1 && j > 1 && ai === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === bj) {
+        const trans = d[i - 2][j - 2] + 1;
+        if (trans < val) val = trans;
+      }
+      d[i][j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+  }
+  return d[m][n];
+}
+
+function isSingleAdjacentTransposition(a, b) {
+  if (a.length !== b.length || a.length < 2) return false;
+  const diffs = [];
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      diffs.push(i);
+      if (diffs.length > 2) return false;
+    }
+  }
+  if (diffs.length !== 2) return false;
+  const [i, j] = diffs;
+  return j === i + 1 && a[i] === b[j] && a[j] === b[i];
+}
+
+function isVowelOnlyDiff(a, b) {
+  if (a.length !== b.length) return false;
+  let diffCnt = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      diffCnt++;
+      if (!REL_VOWELS.has(a[i]) || !REL_VOWELS.has(b[i])) return false;
+    }
+  }
+  return diffCnt >= 1 && diffCnt <= 2;
+}
+
+function isDoubleLetterDiff(a, b) {
+  if (Math.abs(a.length - b.length) !== 1) return false;
+  const shorter = a.length < b.length ? a : b;
+  const longer = a.length < b.length ? b : a;
+  for (let i = 0; i < longer.length; i++) {
+    if (shorter[i] !== longer[i]) {
+      const removed = longer.slice(0, i) + longer.slice(i + 1);
+      if (removed !== shorter) return false;
+      return (i > 0 && longer[i] === longer[i - 1]) || (i + 1 < longer.length && longer[i] === longer[i + 1]);
+    }
+  }
+  return false;
+}
+
+function ensureWordRelationIndex() {
+  if (wordRelationCache) return wordRelationCache;
+
+  const derivMap = new Map();
+  const confMap = new Map();
+  const entries = [];
+  const inflMap = new Map();
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (!w || typeof w.id !== 'number') continue;
+    derivMap.set(w.id, []);
+    confMap.set(w.id, []);
+    const clean = normalizeSingleEnglishWord(w.word);
+    if (!clean) continue;
+    if (!inflMap.has(clean)) inflMap.set(clean, buildRegularInflections(clean));
+    entries.push({
+      wordObj: w,
+      clean,
+      len: clean.length,
+      posNorm: normalizePos(w.pos),
+      stems: clean.length >= 4 ? extractDerivationStems(clean) : new Set()
+    });
+  }
+
+  // 1) 派生語インデックス構築（共有語幹逆引きで高速化）
+  const stemToEntries = new Map();
+  entries.forEach((ent, idx) => {
+    if (ent.len < 4) return;
+    ent.stems.forEach(st => {
+      if (st.length < 4) return;
+      let arr = stemToEntries.get(st);
+      if (!arr) { arr = []; stemToEntries.set(st, arr); }
+      arr.push(idx);
+    });
+  });
+
+  const derivPairSet = new Set(); // "minId:maxId"
+  const derivScoreMap = new Map(); // id -> Map<otherId, { wordObj, score }>
+
+  stemToEntries.forEach((idxList, stem) => {
+    if (idxList.length < 2 || idxList.length > 60) return;
+    for (let a = 0; a < idxList.length; a++) {
+      const e1 = entries[idxList[a]];
+      for (let b = a + 1; b < idxList.length; b++) {
+        const e2 = entries[idxList[b]];
+        if (e1.wordObj.id === e2.wordObj.id) continue;
+        if (e1.clean === e2.clean) continue;
+        const minLen = Math.min(e1.len, e2.len);
+        if (minLen < 4) continue;
+        // 誤爆対策：先頭3文字一致＋共通語幹が4文字以上かつ短い方の60%以上
+        if (e1.clean.slice(0, 3) !== e2.clean.slice(0, 3)) continue;
+        if (stem.length < 4 || (stem.length / minLen) < 0.6) continue;
+        if (isBritishAmericanVariant(e1.clean, e2.clean)) continue;
+        if (isSimpleInflectionPair(e1.clean, e2.clean, inflMap)) continue;
+
+        const lo = Math.min(e1.wordObj.id, e2.wordObj.id);
+        const hi = Math.max(e1.wordObj.id, e2.wordObj.id);
+        derivPairSet.add(`${lo}:${hi}`);
+
+        const score = stem.length * 10 - Math.abs(e1.len - e2.len);
+        const reg = (srcId, targetObj) => {
+          let m = derivScoreMap.get(srcId);
+          if (!m) { m = new Map(); derivScoreMap.set(srcId, m); }
+          const prev = m.get(targetObj.id);
+          if (!prev || score > prev.score) m.set(targetObj.id, { wordObj: targetObj, score });
+        };
+        reg(e1.wordObj.id, e2.wordObj);
+        reg(e2.wordObj.id, e1.wordObj);
+      }
+    }
+  });
+
+  derivScoreMap.forEach((m, id) => {
+    const arr = Array.from(m.values())
+      .sort((x, y) => y.score - x.score || x.wordObj.id - y.wordObj.id)
+      .map(x => x.wordObj);
+    derivMap.set(id, arr);
+  });
+
+  // 2) スペル類似語インデックス構築（文字数バケット差2以内のみ比較）
+  const buckets = new Map();
+  entries.forEach((ent, idx) => {
+    if (ent.len < 4) return;
+    let arr = buckets.get(ent.len);
+    if (!arr) { arr = []; buckets.set(ent.len, arr); }
+    arr.push(idx);
+  });
+
+  const confScoredMap = new Map(); // id -> Array<{ wordObj, score }>
+  const addConf = (srcId, targetObj, score) => {
+    let arr = confScoredMap.get(srcId);
+    if (!arr) { arr = []; confScoredMap.set(srcId, arr); }
+    arr.push({ wordObj: targetObj, score });
+  };
+
+  const lengths = Array.from(buckets.keys()).sort((a, b) => a - b);
+  for (let li = 0; li < lengths.length; li++) {
+    const len1 = lengths[li];
+    const list1 = buckets.get(len1);
+    for (let lj = li; lj < lengths.length; lj++) {
+      const len2 = lengths[lj];
+      if (len2 - len1 > 2) break;
+      const list2 = buckets.get(len2);
+      const sameBucket = (len1 === len2);
+
+      for (let i = 0; i < list1.length; i++) {
+        const e1 = entries[list1[i]];
+        const startJ = sameBucket ? (i + 1) : 0;
+        for (let j = startJ; j < list2.length; j++) {
+          const e2 = entries[list2[j]];
+          if (e1.wordObj.id === e2.wordObj.id) continue;
+          if (e1.clean === e2.clean) continue;
+
+          const minLen = len1; // len1 <= len2
+          const maxLen = len2;
+          if (minLen <= 3) continue;
+
+          // 距離上限判定
+          const maxDistAllowed = (minLen >= 6 && maxLen >= 8 && e1.clean.slice(0, 2) === e2.clean.slice(0, 2)) ? 2 : 1;
+          if (maxLen - minLen > maxDistAllowed) continue;
+
+          const dist = damerauLevenshteinBounded(e1.clean, e2.clean, maxDistAllowed);
+          if (dist <= 0 || dist > maxDistAllowed) continue;
+
+          const isTrans = (dist === 1) && isSingleAdjacentTransposition(e1.clean, e2.clean);
+          const sameFirst = e1.clean[0] === e2.clean[0];
+
+          // 文字数ごとのしきい値
+          if (maxLen <= 5) {
+            if (dist !== 1 || (!sameFirst && !isTrans)) continue;
+          } else {
+            if (dist === 1) {
+              if (minLen <= 4 && !sameFirst && !isTrans) continue;
+            } else if (dist === 2) {
+              if (minLen < 6) continue;
+              if (e1.clean.slice(0, 2) !== e2.clean.slice(0, 2)) continue;
+              if ((1 - dist / maxLen) < 0.75) continue;
+            }
+          }
+
+          // ノイズ除外フィルタ
+          const lo = Math.min(e1.wordObj.id, e2.wordObj.id);
+          const hi = Math.max(e1.wordObj.id, e2.wordObj.id);
+          if (derivPairSet.has(`${lo}:${hi}`)) continue;
+          if (isBritishAmericanVariant(e1.clean, e2.clean)) continue;
+          if (isSimpleInflectionPair(e1.clean, e2.clean, inflMap)) continue;
+          if (isSynonymPair(e1.wordObj, e2.wordObj)) continue;
+
+          // 見間違いやすさスコア計算
+          let score = (dist === 1 ? 45 : 20);
+          if (isTrans) score += 18;
+          if (isVowelOnlyDiff(e1.clean, e2.clean)) score += 16;
+          if (isDoubleLetterDiff(e1.clean, e2.clean)) score += 16;
+          if (sameFirst && e1.clean[e1.len - 1] === e2.clean[e2.len - 1]) score += 14;
+          else if (sameFirst) score += 5;
+          if (e1.posNorm === e2.posNorm && e1.posNorm !== 'other') score += 10;
+          if (e1.len === e2.len) score += 6;
+          score += Math.round((1 - dist / maxLen) * 15);
+
+          addConf(e1.wordObj.id, e2.wordObj, score);
+          addConf(e2.wordObj.id, e1.wordObj, score);
+        }
+      }
+    }
+  }
+
+  confScoredMap.forEach((arr, id) => {
+    arr.sort((a, b) => b.score - a.score || a.wordObj.id - b.wordObj.id);
+    const dedup = [];
+    const seen = new Set();
+    for (let i = 0; i < arr.length && dedup.length < 3; i++) {
+      if (!seen.has(arr[i].wordObj.id)) {
+        seen.add(arr[i].wordObj.id);
+        dedup.push(arr[i].wordObj);
+      }
+    }
+    confMap.set(id, dedup);
+  });
+
+  wordRelationCache = { derivMap, confMap };
+  return wordRelationCache;
+}
+
+function getConfusablesForWord(targetWord, limit) {
+  if (!targetWord || typeof targetWord.id !== 'number') return [];
+  const idx = ensureWordRelationIndex();
+  const list = idx.confMap.get(targetWord.id) || [];
+  const cap = typeof limit === 'number' ? limit : 3;
+  return list.slice(0, cap);
+}
+
+function getDerivativesForWord(targetWord) {
+  if (!targetWord || typeof targetWord.id !== 'number') return [];
+  const idx = ensureWordRelationIndex();
+  return idx.derivMap.get(targetWord.id) || [];
+}
+
+function shortenMeaningForRel(meaningStr, maxLen) {
+  const cap = maxLen || 16;
+  const cleaned = String(meaningStr || '')
+    .replace(/（[^）]*）/g, '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/[≒＝=][^；;、・\/]*/g, '')
+    .trim();
+  const first = cleaned.split(/[；;]/)[0].trim() || cleaned;
+  if (first.length <= cap) return first;
+  return first.slice(0, cap) + '…';
+}
+
+function formatShortPosBadge(posStr) {
+  const p = normalizePos(posStr);
+  if (p === 'verb') return '動';
+  if (p === 'noun') return '名';
+  if (p === 'adj') return '形';
+  const raw = String(posStr || '').trim();
+  if (!raw) return '他';
+  if (raw.includes('副')) return '副';
+  if (raw.includes('前')) return '前';
+  if (raw.includes('接')) return '接';
+  return raw.slice(0, 1);
+}
+
+// 共通レンダラ：≠ スペル注意・⑂ 派生語・（任意で）≒ 類義語を3枠で分かりやすく描画
+function renderWordRelationPanelsHtml(targetWord, opts) {
+  if (!targetWord) return '';
+  const o = opts || {};
+  const ctx = o.context || 'vocab'; // 'feedback' | 'vocab' | 'modal'
+  const includeSynonyms = !!o.includeSynonyms;
+  const confs = getConfusablesForWord(targetWord, 3);
+  const derivs = getDerivativesForWord(targetWord);
+  const syns = includeSynonyms ? getSynonymsForWord(targetWord) : [];
+
+  if (confs.length === 0 && derivs.length === 0 && syns.length === 0) return '';
+
+  const parts = [];
+
+  // ≒ 類義語枠（includeSynonyms時）
+  if (includeSynonyms && syns.length > 0) {
+    const visibleCount = 3;
+    const hasMore = syns.length > visibleCount;
+    const synUid = `rel-syn-${ctx}-${targetWord.id}`;
+    parts.push(`
+      <div class="rel-box rel-box-syn">
+        <div class="rel-box-head">
+          <span class="rel-box-title">≒ 類義語（${syns.length}件）</span>
+        </div>
+        <div class="rel-syn-list" id="${synUid}">
+          ${syns.map((sw, idx) => `
+            <button type="button" class="rel-line-item rel-syn-item${idx >= visibleCount ? ' rel-extra-item hidden' : ''}" data-rel-word-id="${sw.id}" data-rel-ctx="${ctx}">
+              <span class="rel-line-word">${escapeHtml(sw.word)}</span>
+              ${sw.pos ? `<span class="rel-pos-badge">${escapeHtml(formatShortPosBadge(sw.pos))}</span>` : ''}
+              <span class="rel-line-mean">${escapeHtml(shortenMeaningForRel(sw.meaning, 18))}</span>
+              <span class="rel-line-id">No.${sw.id}</span>
+            </button>
+          `).join('')}
+        </div>
+        ${hasMore ? `<button type="button" class="rel-more-btn" data-rel-more="${synUid}" data-more-count="${syns.length - visibleCount}">他${syns.length - visibleCount}件を表示</button>` : ''}
+      </div>
+    `);
+  }
+
+  // ≠ スペル注意（意味は別！）枠：アンバー／オレンジ系・1行コンパクト表示
+  if (confs.length > 0) {
+    parts.push(`
+      <div class="rel-box rel-box-conf">
+        <div class="rel-box-head">
+          <span class="rel-box-title">≠ スペル注意（意味は別！）</span>
+        </div>
+        <div class="rel-conf-list">
+          ${confs.map(cw => `
+            <button type="button" class="rel-line-item rel-conf-item" data-rel-word-id="${cw.id}" data-rel-ctx="${ctx}">
+              <span class="rel-line-word">${escapeHtml(cw.word)}</span>
+              ${cw.pos ? `<span class="rel-pos-badge conf">${escapeHtml(formatShortPosBadge(cw.pos))}</span>` : ''}
+              <span class="rel-line-mean">${escapeHtml(shortenMeaningForRel(cw.meaning, 18))}</span>
+              <span class="rel-line-id">No.${cw.id}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `);
+  }
+
+  // ⑂ 派生語枠：ブルー／グレー系・チップ横並び折り返し・4件以上折りたたみ
+  if (derivs.length > 0) {
+    const visibleCount = 3;
+    const hasMore = derivs.length > visibleCount;
+    const derivUid = `rel-deriv-${ctx}-${targetWord.id}`;
+    parts.push(`
+      <div class="rel-box rel-box-deriv">
+        <div class="rel-box-head">
+          <span class="rel-box-title">⑂ 派生語（${derivs.length}件）</span>
+        </div>
+        <div class="rel-deriv-chips" id="${derivUid}">
+          ${derivs.map((dw, idx) => `
+            <button type="button" class="rel-deriv-chip${idx >= visibleCount ? ' rel-extra-item hidden' : ''}" data-rel-word-id="${dw.id}" data-rel-ctx="${ctx}">
+              <span class="rel-pos-badge deriv">${escapeHtml(formatShortPosBadge(dw.pos))}</span>
+              <span class="rel-chip-word">${escapeHtml(dw.word)}</span>
+              <span class="rel-chip-mean">${escapeHtml(shortenMeaningForRel(dw.meaning, 12))}</span>
+            </button>
+          `).join('')}
+        </div>
+        ${hasMore ? `<button type="button" class="rel-more-btn deriv" data-rel-more="${derivUid}" data-more-count="${derivs.length - visibleCount}">他${derivs.length - visibleCount}件を表示</button>` : ''}
+      </div>
+    `);
+  }
+
+  return `<div class="rel-panels-wrap rel-ctx-${ctx}">${parts.join('')}</div>`;
 }

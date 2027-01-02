@@ -3979,3 +3979,506 @@ body.toeic-show-miss .vocab-miss {
   color: var(--text);
   border-color: var(--border-strong);
 }
+/* =========================================================
+   アップデート追加スタイル
+   - ≠ スペル注意 / ⑂ 派生語 / ≒ 類義語（3枠・ダークモード対応）
+   - クイズ引っかけ強化ラベル
+   - 問題画面シンプル時間制限バー
+   - 結果画面タップ日本語訳マスク
+   - Part 2〜7 対訳表示
+   ========================================================= */
+:root {
+  --conf-bg: #fff8eb;
+  --conf-border: #d97706;
+  --conf-text: #92400e;
+  --conf-badge-bg: #fef3c7;
+  --deriv-bg: #f1f5f9;
+  --deriv-border: #64748b;
+  --deriv-text: #334155;
+  --deriv-chip-bg: #ffffff;
+  --timer-safe: #1d8a68;
+  --timer-warn: #d97706;
+  --timer-danger: #c9332e;
+}
+
+[data-theme="dark"] {
+  --conf-bg: rgba(217, 119, 6, 0.14);
+  --conf-border: #f59e0b;
+  --conf-text: #fbbf24;
+  --conf-badge-bg: rgba(245, 158, 11, 0.22);
+  --deriv-bg: rgba(100, 116, 139, 0.16);
+  --deriv-border: #94a3b8;
+  --deriv-text: #cbd5e1;
+  --deriv-chip-bg: #1e2430;
+  --timer-safe: #38b889;
+  --timer-warn: #f0ad4e;
+  --timer-danger: #f2756c;
+}
+
+[data-contrast="high"] {
+  --conf-bg: var(--surface);
+  --conf-border: var(--border-strong);
+  --conf-text: var(--text);
+  --conf-badge-bg: var(--surface-2);
+  --deriv-bg: var(--surface);
+  --deriv-border: var(--border-strong);
+  --deriv-text: var(--text);
+  --deriv-chip-bg: var(--surface);
+  --timer-safe: var(--accent);
+  --timer-warn: var(--text);
+  --timer-danger: var(--text);
+}
+
+/* ---------- 1. 関連語3枠（≒ / ≠ / ⑂） ---------- */
+.rel-panels-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.rel-panels-wrap.rel-ctx-vocab {
+  margin-top: 8px;
+}
+
+.rel-box {
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.rel-box-syn {
+  border-left: 3.5px solid var(--accent);
+  background: var(--surface-2);
+}
+
+.rel-box-conf {
+  background: var(--conf-bg);
+  border: 1px solid var(--conf-border);
+  border-left-width: 3.5px;
+}
+
+.rel-box-deriv {
+  background: var(--deriv-bg);
+  border: 1px solid var(--deriv-border);
+  border-left-width: 3.5px;
+}
+
+.rel-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.rel-box-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--text-sub);
+}
+
+.rel-box-syn .rel-box-title { color: var(--accent); }
+.rel-box-conf .rel-box-title { color: var(--conf-text); }
+.rel-box-deriv .rel-box-title { color: var(--deriv-text); }
+
+.rel-conf-list,
+.rel-syn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rel-line-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: left;
+  font-size: 12.5px;
+  line-height: 1.3;
+  transition: opacity 0.12s ease, border-color 0.12s ease;
+}
+
+.rel-line-item:active {
+  opacity: 0.72;
+}
+
+.rel-conf-item {
+  border-color: rgba(217, 119, 6, 0.35);
+}
+
+[data-theme="dark"] .rel-conf-item {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.rel-line-word {
+  font-weight: 800;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.rel-conf-item .rel-line-word {
+  color: var(--conf-text);
+}
+
+.rel-line-mean {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-sub);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rel-line-id {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rel-pos-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-sub);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  line-height: 1.2;
+}
+
+.rel-pos-badge.conf {
+  background: var(--conf-badge-bg);
+  color: var(--conf-text);
+  border-color: var(--conf-border);
+}
+
+.rel-pos-badge.deriv {
+  background: var(--deriv-bg);
+  color: var(--deriv-text);
+  border-color: var(--deriv-border);
+}
+
+.rel-deriv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rel-deriv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: var(--deriv-chip-bg);
+  border: 1px solid var(--deriv-border);
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: left;
+  transition: opacity 0.12s ease;
+}
+
+.rel-deriv-chip:active {
+  opacity: 0.72;
+}
+
+.rel-chip-word {
+  font-weight: 800;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.rel-chip-mean {
+  font-size: 11px;
+  color: var(--text-sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 130px;
+}
+
+.rel-more-btn {
+  margin-top: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px dashed var(--border-strong);
+  text-align: center;
+}
+
+.rel-more-btn.deriv {
+  color: var(--deriv-text);
+  border-color: var(--deriv-border);
+}
+
+.syn-item[data-rel-word-id] {
+  cursor: pointer;
+}
+
+/* ---------- 2. 回答後4択内訳の引っかけラベル ---------- */
+.choice-review-item.is-confusable-trap {
+  border-color: var(--conf-border);
+  border-left-width: 4px;
+  background: var(--conf-bg);
+}
+
+.trap-choice-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 800;
+  background: var(--conf-badge-bg);
+  color: var(--conf-text);
+  border: 1px solid var(--conf-border);
+  vertical-align: middle;
+}
+
+/* ---------- 3. 問題画面のシンプル時間制限バー ---------- */
+.quiz-timer-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 0 10px;
+}
+
+.quiz-timer-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.quiz-timer-wrap.is-expired .quiz-timer-track {
+  border-color: var(--timer-danger);
+  background: var(--wrong-bg);
+}
+
+.quiz-timer-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 99px;
+  transform-origin: left center;
+  transform: scaleX(1);
+  will-change: transform;
+  background: var(--timer-safe);
+  transition: background-color 0.18s ease;
+}
+
+.quiz-timer-fill.is-safe {
+  background: var(--timer-safe);
+}
+
+.quiz-timer-fill.is-warn {
+  background: var(--timer-warn);
+}
+
+.quiz-timer-fill.is-danger {
+  background: var(--timer-danger);
+}
+
+.quiz-timer-sec {
+  min-width: 40px;
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.quiz-timer-wrap.is-expired .quiz-timer-sec {
+  color: var(--timer-danger);
+}
+
+.quiz-timer-wrap.is-waiting .quiz-timer-sec {
+  color: var(--accent);
+}
+
+/* ---------- 4. 結果・見直し画面：タップで日本語訳マスク ---------- */
+.result-tap-hint {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+  margin: -2px 0 6px;
+}
+
+.result-item-main[data-toggle-res-meaning] {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.result-item-main[data-toggle-res-meaning]:active {
+  opacity: 0.82;
+}
+
+.res-meaning-box {
+  position: relative;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text-sub);
+  line-height: 1.45;
+  min-height: 26px;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+  border: 1px solid transparent;
+}
+
+.res-meaning-text {
+  display: block;
+}
+
+.res-meaning-mask-label {
+  display: none;
+}
+
+.res-meaning-box.is-masked {
+  background: #1b1e25;
+  border-color: #3a404e;
+}
+
+[data-theme="dark"] .res-meaning-box.is-masked {
+  background: #0d1016;
+  border-color: #464e62;
+}
+
+[data-contrast="high"] .res-meaning-box.is-masked {
+  background: var(--text);
+  border-color: var(--text);
+}
+
+.res-meaning-box.is-masked .res-meaning-text {
+  visibility: hidden;
+}
+
+.res-meaning-box.is-masked .res-meaning-mask-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #d6dce8;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+[data-contrast="high"] .res-meaning-box.is-masked .res-meaning-mask-label {
+  color: var(--bg);
+}
+
+.res-jump-btn {
+  margin-left: auto;
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+/* ---------- 5. Part 2〜7 解説画面：対訳表示 ---------- */
+.toeic-sum-qen {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.toeic-sum-qja {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-sub);
+  margin-top: 3px;
+  padding-left: 7px;
+  border-left: 2.5px solid var(--border-strong);
+  line-height: 1.45;
+}
+
+.toeic-trans-pair {
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--border-strong);
+}
+
+.toeic-trans-pair.is-evidence {
+  background: var(--correct-bg);
+  padding: 8px 9px;
+  margin: 4px -4px;
+  border-radius: 7px;
+  border-bottom: none;
+  border-left: 3px solid var(--correct-border);
+}
+
+.toeic-trans-en-line {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.toeic-trans-ja-line {
+  margin-top: 4px;
+  padding-left: 9px;
+  border-left: 2.5px solid var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-sub);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.toeic-trans-ja-only {
+  font-size: 13.5px;
+  color: var(--text);
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.toeic-stem-ja {
+  margin-top: 6px;
+  padding-left: 9px;
+  border-left: 2.5px solid var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-sub);
+  line-height: 1.55;
+}
+
+.toeic-chat-ja {
+  margin-top: 4px;
+  padding-left: 8px;
+  border-left: 2.5px solid var(--border-strong);
+  font-size: 12px;
+  color: var(--text-sub);
+  line-height: 1.5;
+}

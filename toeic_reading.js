@@ -75,7 +75,9 @@ Return strictly this JSON schema:
         el.textContent = data.sentenceEn || '';
       } else {
         root.querySelector('#p5-cat').textContent = `分類：${data.categoryJa || '文法・語彙'}`;
-        el.innerHTML = ToeicVocabLinker.linkifyText(data.completedSentenceEn || data.sentenceEn || '', data.evidencePhrase);
+        const enHtml = ToeicVocabLinker.linkifyText(data.completedSentenceEn || data.sentenceEn || '', data.evidencePhrase);
+        const jaHtml = data.translationJa ? `<div class="toeic-stem-ja">${escapeHtml(data.translationJa)}</div>` : '';
+        el.innerHTML = `<div>${enHtml}</div>${jaHtml}`;
       }
     }
 
@@ -122,9 +124,14 @@ Return strictly this JSON schema:
             isUserPick: c.letter === picked
           }))
         }],
-        translationTitle: '全文翻訳',
+        translationTitle: '完成文の対訳',
+        translationLines: [{
+          textEn: data.completedSentenceEn || data.sentenceEn || '',
+          textJa: data.translationJa || ''
+        }],
         translationJa: data.translationJa || '',
         englishFullText: data.completedSentenceEn || data.sentenceEn || '',
+        evidencePhrases: data.evidencePhrase || '',
         rationaleJa: data.rationaleJa,
         distractors: choices.filter(c => c.letter !== answerLetter).map(c => ({
           label: `(${c.letter}) ${c.textEn}${c.meaningJa ? `（${c.meaningJa}）` : ''}`,
@@ -168,7 +175,7 @@ Return strictly this JSON schema:
           total: 1,
           userPicks: { 0: picked },
           summary: `Part 5 [${data.categoryJa || '文法'}]: ${(data.sentenceEn || '').slice(0, 56)}`,
-          summaryJa: data.translationJa || ''
+          summaryJa: data.translationJa || (Array.isArray(data.translationLines) ? data.translationLines.map(l => l.textJa || '').join(' ') : '')
         });
       }
       setTimeout(() => root.querySelector('#p5-explain').scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
@@ -248,7 +255,9 @@ Return strictly this JSON schema:
   "docType": "Email / Notice / Memo / Letter",
   "docHeader": "To: All Staff\\nFrom: Operations\\nSubject: ...",
   "passageEn": "Passage text containing exact markers [1], [2], [3], [4].",
-  "translationJa": "完成後の本文全体の自然な日本語訳",
+  "translationLines": [
+    { "textEn": "Completed English sentence (with blanks filled in)", "textJa": "その文の自然な日本語訳" }
+  ],
   "blanks": [
     {
       "num": 1,
@@ -409,6 +418,17 @@ Return strictly this JSON schema:
         };
       });
 
+      const p6Lines = Array.isArray(data.translationLines) && data.translationLines.length
+        ? data.translationLines.map(l => ({ textEn: l.textEn || '', textJa: l.textJa || '' }))
+        : null;
+      const p6FullJa = data.translationJa || (p6Lines ? p6Lines.map(l => l.textJa).filter(Boolean).join('\n') : '');
+      const p6Evs = blanks.map(b => b.evidencePhrase).filter(Boolean);
+      const p6CompletedEn = String(data.passageEn || '').replace(/\[([1-4])\]/g, (_, numStr) => {
+        const b = blanks.find(x => x.num === Number(numStr));
+        const ansCh = b && b.choices.find(c => c.letter === b.answer);
+        return ansCh ? ansCh.textEn : `[${numStr}]`;
+      });
+
       ToeicExplainUI.render({
         container: root.querySelector('#p6-explain'),
         allCorrect: correct === blanks.length,
@@ -417,9 +437,11 @@ Return strictly this JSON schema:
         actualScoreBand: data._actualScoreBand || data._scoreBand,
         isMixMode: data._requestedMode === 'real_mix',
         choiceGroups,
-        translationTitle: '文書全体の全文翻訳',
-        translationJa: data.translationJa || '',
-        englishFullText: data.passageEn || '',
+        translationTitle: '文書の対訳（文ごと）',
+        translationLines: p6Lines,
+        translationJa: p6FullJa,
+        englishFullText: p6CompletedEn,
+        evidencePhrases: p6Evs,
         rationaleJa: blanks.map(b => `[${b.num}]（正解:${b.answer} / ${b.typeJa || ''}）: ${b.rationaleJa || ''}`).join('\n'),
         distractors,
         keyVocabNote: data.keyVocabNote,
@@ -465,7 +487,7 @@ Return strictly this JSON schema:
           total: blanks.length,
           userPicks: Object.assign({}, picks),
           summary: `Part 6: ${data.docType || '長文穴埋め'} (${(data.docHeader || '').replace(/\s+/g, ' ').slice(0, 40)})`,
-          summaryJa: data.translationJa || ''
+          summaryJa: data.translationJa || (data.docStyle === 'chat' && Array.isArray(data.chatMessages) ? data.chatMessages.map(m => m.textJa || '').join(' ') : (Array.isArray(data.translationLines) ? data.translationLines.map(l => l.textJa || '').join(' ') : ''))
         });
       }
       setTimeout(() => root.querySelector('#p6-explain').scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
@@ -494,11 +516,13 @@ Return strictly this JSON schema:
   "docStyle": "${style}",
   "docTitle": "Subject line, Headline, or Chat Channel Title",
   "docMeta": "From/To/Date or Author/Date (empty if chat)",
-  "bodyText": "Full English passage text (used for email/article/notice)",
+  "bodyText": "Full English passage text (used for email/article/notice; empty if chat)",
   "chatMessages": [
-    { "sender": "Name", "time": "9:12 AM", "textEn": "Message text" }
+    { "sender": "Name", "time": "9:12 AM", "textEn": "Message text", "textJa": "自然な日本語訳" }
   ],
-  "translationJa": "本文全体の自然な日本語訳",
+  "translationLines": [
+    { "textEn": "English sentence or short paragraph from bodyText (empty array if chat)", "textJa": "対応する自然な日本語訳" }
+  ],
   "questions": [
     {
       "qEn": "Comprehension question in English",
@@ -599,6 +623,7 @@ Return strictly this JSON schema:
                 <div class="toeic-chat-msg">
                   <div class="toeic-chat-meta">${escapeHtml(m.sender || '')} <span style="color:var(--text-muted);font-weight:600;">${escapeHtml(m.time || '')}</span></div>
                   <div>${graded ? ToeicVocabLinker.linkifyText(m.textEn || '', evs) : escapeHtml(m.textEn || '')}</div>
+                  ${graded && m.textJa ? `<div class="toeic-chat-ja">${escapeHtml(m.textJa)}</div>` : ''}
                 </div>
               `).join('')}
             </div>
@@ -676,6 +701,23 @@ Return strictly this JSON schema:
       const docBodyPlain = data.docStyle === 'chat'
         ? (data.chatMessages || []).map(m => `${m.sender || ''}: ${m.textEn || ''}`).join('\n')
         : (data.bodyText || '');
+      const p7Evs = qs.map(q => q.evidencePhrase).filter(Boolean);
+
+      let p7Lines = null;
+      if (data.docStyle === 'chat' && Array.isArray(data.chatMessages) && data.chatMessages.some(m => m && m.textJa)) {
+        p7Lines = data.chatMessages.map(m => ({
+          speaker: `${m.sender || ''}${m.time ? ` (${m.time})` : ''}`,
+          textEn: m.textEn || '',
+          textJa: m.textJa || ''
+        }));
+      } else if (Array.isArray(data.translationLines) && data.translationLines.length) {
+        p7Lines = data.translationLines.map(l => ({
+          speaker: l.speaker || '',
+          textEn: l.textEn || '',
+          textJa: l.textJa || ''
+        }));
+      }
+      const p7FullJa = data.translationJa || (p7Lines ? p7Lines.map(l => l.textJa).filter(Boolean).join('\n') : '');
 
       ToeicExplainUI.render({
         container: root.querySelector('#p7-explain'),
@@ -685,9 +727,11 @@ Return strictly this JSON schema:
         actualScoreBand: data._actualScoreBand || data._scoreBand,
         isMixMode: data._requestedMode === 'real_mix',
         choiceGroups,
-        translationTitle: '本文の全文翻訳',
-        translationJa: data.translationJa || '',
+        translationTitle: data.docStyle === 'chat' ? 'チャットの対訳' : '本文の対訳（文・段落ごと）',
+        translationLines: p7Lines,
+        translationJa: p7FullJa,
         englishFullText: docBodyPlain,
+        evidencePhrases: p7Evs,
         rationaleJa: qs.map((q, i) => `Q${i + 1}（正解:${q.answer}）: ${q.rationaleJa || ''}`).join('\n'),
         distractors,
         keyVocabNote: data.keyVocabNote,

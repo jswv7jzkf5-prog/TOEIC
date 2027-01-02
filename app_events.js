@@ -124,6 +124,7 @@ function bindEvents() {
   on('btn-quiz-back', 'click', () => {
     clearTimeout(smartTimer);
     smartTimer = null;
+    if (typeof stopQuizTimer === 'function') stopQuizTimer();
     persistQuizSession();
     quiz = null;
     renderHome();
@@ -395,7 +396,7 @@ function bindEvents() {
     syncAudioFlags(id);
   });
 
-  // グローバル発音委譲
+  // グローバル発音・関連語（≠スペル注意 / ⑂派生語 / ≒類義語）委譲
   document.addEventListener('click', (e) => {
     const sp = e.target.closest('[data-speak-btn]');
     if (sp) {
@@ -403,6 +404,39 @@ function bindEvents() {
       speakEnglish(sp.dataset.speakBtn, true);
       return;
     }
+
+    const relMoreBtn = e.target.closest('[data-rel-more]');
+    if (relMoreBtn) {
+      e.stopPropagation();
+      const targetId = relMoreBtn.dataset.relMore;
+      const box = targetId ? document.getElementById(targetId) : null;
+      if (box) {
+        const expanded = relMoreBtn.dataset.expanded === '1';
+        const nextExpanded = !expanded;
+        box.querySelectorAll('.rel-extra-item').forEach(el => {
+          el.classList.toggle('hidden', !nextExpanded);
+        });
+        relMoreBtn.dataset.expanded = nextExpanded ? '1' : '0';
+        const cnt = relMoreBtn.dataset.moreCount || '';
+        relMoreBtn.textContent = nextExpanded ? '折りたたむ' : `他${cnt}件を表示`;
+      }
+      return;
+    }
+
+    const relWordBtn = e.target.closest('[data-rel-word-id]');
+    if (relWordBtn) {
+      e.stopPropagation();
+      const wid = Number(relWordBtn.dataset.relWordId);
+      if (wid) {
+        if (window.ToeicVocabModal && typeof window.ToeicVocabModal.open === 'function') {
+          window.ToeicVocabModal.open(wid);
+        } else {
+          jumpFromResultToVocab(wid);
+        }
+      }
+      return;
+    }
+
     const rowSp = e.target.closest('.choice-review-item[data-speak]');
     if (rowSp) speakEnglish(rowSp.dataset.speak, false);
   });
@@ -470,9 +504,28 @@ function bindEvents() {
   on('btn-result-retry', 'click', () => startQuiz());
   on('btn-result-home', 'click', () => { resultJumpReturn = null; renderHome(); showView('view-home'); });
 
+  const toggleResultMeaningByEl = (el) => {
+    if (!el || !quiz) return;
+    const id = Number(el.dataset.toggleResMeaning);
+    if (!id) return;
+    if (!quiz.resultHiddenMeaningIds) quiz.resultHiddenMeaningIds = new Set();
+    let nowHidden;
+    if (quiz.resultHiddenMeaningIds.has(id)) {
+      quiz.resultHiddenMeaningIds.delete(id);
+      nowHidden = false;
+    } else {
+      quiz.resultHiddenMeaningIds.add(id);
+      nowHidden = true;
+    }
+    el.setAttribute('aria-pressed', nowHidden ? 'true' : 'false');
+    const box = el.querySelector(`[data-res-meaning-box="${id}"]`) || el.querySelector('.res-meaning-box');
+    if (box) box.classList.toggle('is-masked', nowHidden);
+  };
+
   on('result-items-list', 'click', (e) => {
     const btn = e.target.closest('[data-res-flag]');
     if (btn) {
+      e.stopPropagation();
       const id = Number(btn.dataset.id);
       const type = btn.dataset.resFlag;
       if (type === 'review') toggleIdInArray(reviewIds, id, KEYS.REVIEW);
@@ -481,18 +534,30 @@ function bindEvents() {
       renderResultItems();
       return;
     }
+    const jumpBtn = e.target.closest('[data-jump-vocab]');
+    if (jumpBtn) {
+      e.stopPropagation();
+      jumpFromResultToVocab(Number(jumpBtn.dataset.jumpVocab));
+      return;
+    }
     if (e.target.closest('[data-speak-btn]')) return;
-    const jumpTarget = e.target.closest('[data-jump-vocab]');
-    if (jumpTarget) {
-      jumpFromResultToVocab(Number(jumpTarget.dataset.jumpVocab));
+    const toggleTarget = e.target.closest('[data-toggle-res-meaning]');
+    if (toggleTarget) {
+      toggleResultMeaningByEl(toggleTarget);
     }
   });
   on('result-items-list', 'keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
-    const jumpTarget = e.target.closest('[data-jump-vocab]');
-    if (!jumpTarget) return;
+    const jumpBtn = e.target.closest('[data-jump-vocab]');
+    if (jumpBtn) {
+      e.preventDefault();
+      jumpFromResultToVocab(Number(jumpBtn.dataset.jumpVocab));
+      return;
+    }
+    const toggleTarget = e.target.closest('[data-toggle-res-meaning]');
+    if (!toggleTarget) return;
     e.preventDefault();
-    jumpFromResultToVocab(Number(jumpTarget.dataset.jumpVocab));
+    toggleResultMeaningByEl(toggleTarget);
   });
   on('btn-return-to-result', 'click', returnFromVocabToResult);
 
